@@ -1,6 +1,6 @@
 # Rust WhatsApp compatibility
 
-The offline proof passes with the published `whatsapp-rust =0.7.0` and
+The app uses the published `whatsapp-rust =0.7.0` and
 `whatsapp-rust-sqlite-storage =0.7.0` crates. The native implementation lives in
 `src/whatsapp.rs` and `src/credentials.rs`. Pairing, network reconnection and live
 message delivery require scanning the app's QR from your phone. No phone is
@@ -75,31 +75,16 @@ The upstream contract identifies a residual edge case: a failed pending-buffer
 write can advance in-memory Signal state before redelivery. Disk-full recovery
 therefore remains a live fault-injection check, not an exactly-once claim.
 
-## Reproduce the offline proof
-
-From this repository:
-
-```sh
-CARGO_TARGET_DIR=.local/targets/whatsapp scripts/cargo-local.sh test \
-  --locked --manifest-path proofs/whatsapp/Cargo.toml
-```
-
-The three proof tests cover:
-
-- Strict new self-chat command/identity/timestamp rejection and PN/LID checks.
-- Durable synthetic arrival replay and unchanged acknowledgement ID after restart.
-- Encrypted identities survive restart; wrong owner and unkeyed reads fail;
-  ciphertext lacks a SQLite header and the synthetic plaintext key. Bot setup
-  compiles without starting it. An unkeyed SQLite database under the same linkage
-  still enforces foreign keys and an immutable trigger.
+## Tests
 
 `tests/whatsapp.rs` exercises the native implementation against the actual
-retained library schema, including atomic article/receipt replay, stale-epoch
-rejection and preserved reading state. Root project verification reports its
-results separately.
+retained library schema: strict self-chat command, identity and timestamp
+checks; atomic article/receipt replay with an unchanged acknowledgement ID;
+stale-epoch rejection and preserved reading state; and encrypted credentials
+that survive restart and reject another owner.
 
 These checks use disposable synthetic databases and synthetic phone numbers.
 Keychain reads/writes, QR generation from the service, phone scanning, actual
 outgoing self-chat delivery, uncertain acknowledgement-send recovery and
 reconnection after sleep/network loss remain unrun. The UI must say disconnected
-until fresh pairing succeeds; this proof is not evidence of a paired phone.
+until fresh pairing succeeds; these tests are not evidence of a paired phone.

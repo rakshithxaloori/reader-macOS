@@ -69,7 +69,7 @@ Stop builds, then explicitly apply cleanup:
 ./scripts/storage.sh clean-builds --apply
 ```
 
-The command removes only `target` and the proof targets under `.local/targets`.
+The command removes only `target` and any leftover build targets under `.local/targets`.
 It requires regular Cargo cache markers, rejects unexpected top-level entries,
 refuses symlinked target directories or parents, and refuses to run while any
 Cargo or rustc process is active. A cleanup lock prevents two maintenance
@@ -80,6 +80,6 @@ packaged apps, and private evidence are preserved.
 
 Use separate target directories only while builds actually run concurrently,
 and remove them afterwards. `scripts/verify.sh` runs the main checks
-sequentially in the normal `target` tree. The main app and proof manifests use
+sequentially in the normal `target` tree. The app manifest uses
 line-table debug information and disable incremental compilation, which keeps
 build trees small while preserving source-line backtraces.

@@ -710,105 +710,6 @@ fn text_blocks(blocks: &[Block], out: &mut String) {
     }
 }
 
-/// PDFKit may read table columns in a different order from HTML rows. Prose must
-/// remain exact and ordered; each complete cell must occur exactly once in its table.
-pub fn verify_rendered_text(document: &RichDocument, rendered: &str) -> Result<(), String> {
-    fn norm(value: &str) -> String {
-        value
-            .chars()
-            .filter(|c| c.is_alphanumeric())
-            .flat_map(char::to_lowercase)
-            .collect()
-    }
-    enum Part {
-        Prose(String),
-        Table(Vec<String>),
-    }
-    fn collect(blocks: &[Block], parts: &mut Vec<Part>) {
-        for block in blocks {
-            match block {
-                Block::Paragraph { kind, runs, .. } => {
-                    let mut text = String::new();
-                    if let ParagraphKind::ListItem { marker, .. } = kind {
-                        text.push_str(marker);
-                    }
-                    for run in runs {
-                        text.push_str(&run.text);
-                    }
-                    let text = norm(&text);
-                    if !text.is_empty() {
-                        parts.push(Part::Prose(text));
-                    }
-                }
-                Block::Table { caption, rows } => {
-                    let caption =
-                        norm(&caption.iter().map(|r| r.text.as_str()).collect::<String>());
-                    if !caption.is_empty() {
-                        parts.push(Part::Prose(caption));
-                    }
-                    let mut cells = Vec::new();
-                    for row in rows {
-                        for cell in row {
-                            let mut text = String::new();
-                            text_blocks(&cell.content, &mut text);
-                            let value = norm(&text);
-                            if !value.is_empty() {
-                                cells.push(value);
-                            }
-                        }
-                    }
-                    parts.push(Part::Table(cells));
-                }
-                Block::Details { summary, content } => {
-                    let summary =
-                        norm(&summary.iter().map(|r| r.text.as_str()).collect::<String>());
-                    if !summary.is_empty() {
-                        parts.push(Part::Prose(summary));
-                    }
-                    collect(content, parts);
-                }
-                _ => {}
-            }
-        }
-    }
-    let mut parts = Vec::new();
-    collect(&document.blocks, &mut parts);
-    let actual = norm(rendered);
-    let mut cursor = 0;
-    for part in parts {
-        match part {
-            Part::Prose(expected) => {
-                if !actual[cursor..].starts_with(&expected) {
-                    return Err(format!("PDF prose differs at normalized offset {cursor}"));
-                }
-                cursor += expected.len();
-            }
-            Part::Table(mut cells) => {
-                let length = cells.iter().map(String::len).sum::<usize>();
-                let Some(region) = actual.get(cursor..cursor + length) else {
-                    return Err("PDF table is incomplete".into());
-                };
-                let mut rest = region.to_owned();
-                cells.sort_by_key(|cell| std::cmp::Reverse(cell.len()));
-                for cell in cells {
-                    let Some(offset) = rest.find(&cell) else {
-                        return Err("PDF table cell is missing or split".into());
-                    };
-                    rest.replace_range(offset..offset + cell.len(), "");
-                }
-                if !rest.is_empty() {
-                    return Err("PDF table contains extra text".into());
-                }
-                cursor += length;
-            }
-        }
-    }
-    if cursor != actual.len() {
-        return Err("PDF contains duplicated or unexpected prose".into());
-    }
-    Ok(())
-}
-
 /// Apply allocation and dimension bounds before raster decoding.
 fn decode_raster(bytes: &[u8]) -> Result<image::DynamicImage, image::ImageError> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
@@ -1171,27 +1072,6 @@ mod tests {
                 .map(String::as_str),
             Some("data")
         );
-    }
-    #[test]
-    fn pdf_verifier_accepts_visual_cell_order_but_rejects_missing_and_duplicate_text() {
-        let document = RichDocument::parse(
-            "<p>Opening prose.</p><table><tr><td>Alpha cell</td><td>Beta cell</td></tr><tr><td>Gamma cell</td><td>Delta cell</td></tr></table><p>Final ending.</p>",
-        );
-        assert!(
-            verify_rendered_text(
-                &document,
-                "Opening prose. Alpha cell Gamma cell Beta cell Delta cell Final ending."
-            )
-            .is_ok()
-        );
-        assert!(
-            verify_rendered_text(
-                &document,
-                "Opening prose. Alpha cell Gamma cell Beta cell Final ending."
-            )
-            .is_err()
-        );
-        assert!(verify_rendered_text(&document,"Opening prose. Alpha cell Gamma cell Beta cell Delta cell Final ending. Final ending.").is_err());
     }
     #[test]
     fn rich_structures_and_unicode_survive() {
@@ -1631,7 +1511,7 @@ fn themed_reader_rtf(
 
 #[cfg(target_os = "macos")]
 pub mod native {
-    use super::{Appearance, ReaderFont, RichDocument, native_rtf, reader_rtf, themed_reader_rtf};
+    use super::{Appearance, ReaderFont, RichDocument, themed_reader_rtf};
     use objc2::{
         AnyThread, DefinedClass, MainThreadOnly, Message, define_class, msg_send,
         rc::Retained,
@@ -1828,18 +1708,6 @@ pub mod native {
         }
         Ok(())
     }
-    /// Import text/table styles through RTF, then insert raster attachments directly.
-    /// AppKit ignores standard RTF pict groups, so image preservation is explicit.
-    pub fn attributed_document(
-        document: &RichDocument,
-        images: &HashMap<String, Vec<u8>>,
-        body_size: f32,
-        strict_images: bool,
-        max_image_width: f64,
-    ) -> Result<Retained<NSAttributedString>, String> {
-        let rtf = native_rtf(document, images, body_size, strict_images)?;
-        attributed_from_rtf(document, images, &rtf, max_image_width, 1_000_000.0)
-    }
     pub fn attributed_from_rtf(
         document: &RichDocument,
         images: &HashMap<String, Vec<u8>>,
@@ -2006,18 +1874,6 @@ pub mod native {
             true
         }
     }
-    pub fn install_reader_delegate(
-        text: &NSTextView,
-        document: &RichDocument,
-    ) -> Result<Retained<ReaderDelegate>, String> {
-        let mtm = MainThreadMarker::new().ok_or("Reader delegate requires main thread")?;
-        let delegate = ReaderDelegate::alloc(mtm).set_ivars(ReaderDelegateIvars {
-            anchors: RefCell::new(anchor_ranges(document, &text.string())),
-        });
-        let delegate: Retained<ReaderDelegate> = unsafe { msg_send![super(delegate), init] };
-        text.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-        Ok(delegate)
-    }
     #[derive(Clone, Debug)]
     pub struct ReaderHeader {
         pub article_id: crate::domain::ArticleId,
@@ -2031,8 +1887,6 @@ pub mod native {
     }
     #[derive(Clone, Debug)]
     pub enum ReaderNotice {
-        Info(String),
-        Warning(String),
         Recovery {
             title: String,
             summary: String,
@@ -2953,7 +2807,7 @@ pub mod native {
             index = paragraph.location + paragraph.length.max(1);
         }
     }
-    fn native_color(color: egui::Color32) -> Retained<NSColor> {
+    pub(crate) fn native_color(color: egui::Color32) -> Retained<NSColor> {
         NSColor::colorWithSRGBRed_green_blue_alpha(
             f64::from(color.r()) / 255.0,
             f64::from(color.g()) / 255.0,
@@ -3018,329 +2872,6 @@ pub mod native {
         Ok(())
     }
 
-    /// Focused AppKit appearance check. It opens no window and touches no library data.
-    pub fn verify_reader_appearance() -> Result<serde_json::Value, String> {
-        use objc2_app_kit::{NSApplication, NSColorSpace};
-        let mtm = MainThreadMarker::new().ok_or("Reader theme proof requires the main thread")?;
-        let _application = NSApplication::sharedApplication(mtm);
-        let document = RichDocument::parse(
-            "<h2>HeadingToken</h2><p>BodyToken <strong>BoldToken</strong> <a href='https://example.org/source'>LinkToken</a></p><figcaption>CaptionToken</figcaption><table><tr><td>CellToken</td></tr></table>",
-        );
-        let images = HashMap::new();
-        let text_view = NSTextView::initWithFrame(
-            NSTextView::alloc(mtm),
-            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(780.0, 900.0)),
-        );
-        configure_text(&text_view);
-        let check_color =
-            |label: &str, color: &NSColor, expected: egui::Color32| -> Result<(), String> {
-                let rgb = color
-                    .colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())
-                    .ok_or_else(|| format!("{label} has no RGB color"))?;
-                // Reader colors are explicitly restored to the palette's sRGB space.
-                for (actual, channel) in [
-                    rgb.redComponent(),
-                    rgb.greenComponent(),
-                    rgb.blueComponent(),
-                ]
-                .into_iter()
-                .zip([expected.r(), expected.g(), expected.b()])
-                {
-                    if (actual - f64::from(channel) / 255.0).abs() > 1.0 / 255.0 {
-                        return Err(format!(
-                            "{label} channel {actual:.6} differs from expected {}",
-                            f64::from(channel) / 255.0
-                        ));
-                    }
-                }
-                Ok(())
-            };
-        let mut baseline = None;
-        let selection = NSRange::new(2, 5);
-        for appearance in [Appearance::Light, Appearance::Dark, Appearance::Light] {
-            let colors = appearance.palette();
-            configure_text_appearance(&text_view, appearance);
-            let rtf = themed_reader_rtf(&document, &images, 19.0, ReaderFont::Georgia, appearance)?;
-            let attributed = reader_attributed_from_rtf(&document, &images, &rtf, appearance)?;
-            let text = attributed.string();
-            if let Some(original) = &baseline {
-                if original != &text.to_string() {
-                    return Err("Appearance changed reader text".into());
-                }
-            } else {
-                baseline = Some(text.to_string());
-            }
-            for (needle, expected) in [
-                ("HeadingToken", colors.ink),
-                ("BodyToken", colors.ink),
-                ("BoldToken", colors.ink),
-                ("LinkToken", colors.green),
-                ("CaptionToken", colors.muted),
-                ("CellToken", colors.ink),
-            ] {
-                let range = text.rangeOfString(&NSString::from_str(needle));
-                if range.location == usize::MAX {
-                    return Err(format!("Appearance lost {needle}"));
-                }
-                let value = unsafe {
-                    attributed.attribute_atIndex_effectiveRange(
-                        NSForegroundColorAttributeName,
-                        range.location,
-                        std::ptr::null_mut(),
-                    )
-                }
-                .ok_or_else(|| format!("Missing foreground for {needle}"))?;
-                let color = value
-                    .downcast_ref::<NSColor>()
-                    .ok_or("Invalid foreground color")?;
-                check_color(needle, color, expected)?;
-            }
-            let preserve = !text_view.string().is_empty();
-            replace_text(&text_view, &attributed, preserve)?;
-            if preserve && text_view.selectedRange() != selection {
-                return Err("Appearance changed reader selection".into());
-            }
-            text_view.setSelectedRange(selection);
-            check_color(
-                "Reader background",
-                &text_view.backgroundColor(),
-                colors.reader,
-            )?;
-            check_color(
-                "Insertion point",
-                &text_view.insertionPointColor(),
-                colors.ink,
-            )?;
-            let links = text_view
-                .linkTextAttributes()
-                .ok_or("Link attributes are absent")?;
-            let value = links
-                .objectForKey(unsafe { NSForegroundColorAttributeName })
-                .ok_or("Link foreground is absent")?;
-            let link = value
-                .downcast_ref::<NSColor>()
-                .ok_or("Invalid link foreground")?;
-            check_color("Link foreground override", link, colors.green)?;
-            let attributes = text_view.selectedTextAttributes();
-            let value = attributes
-                .objectForKey(unsafe { NSBackgroundColorAttributeName })
-                .ok_or("Selection background is absent")?;
-            let selected = value
-                .downcast_ref::<NSColor>()
-                .ok_or("Invalid selection background")?;
-            check_color("Selection background", selected, colors.selected)?;
-        }
-        Ok(serde_json::json!({
-            "native_reader_theme": true,
-            "appearance_cycle": ["light", "dark", "light"],
-            "text_and_selection_preserved": true,
-            "foreground_link_caption_background_insertion_selection": true,
-        }))
-    }
-
-    /// Main-thread regression against AppKit's actual decoded font attributes.
-    /// Called explicitly by a developer proof binary; it opens no window.
-    pub fn verify_reader_fonts() -> Result<serde_json::Value, String> {
-        use objc2_app_kit::{NSApplication, NSFontAttributeName, NSFontManager, NSFontTraitMask};
-        let mtm = MainThreadMarker::new().ok_or("Reader font proof requires the main thread")?;
-        let _application = NSApplication::sharedApplication(mtm);
-        let manager = NSFontManager::sharedFontManager(mtm);
-        let bridge = Rc::new(ReaderBridge {
-            header: RefCell::new(None),
-            actions: RefCell::new(Vec::new()),
-            wake: RefCell::new(None),
-            font_choice: Cell::new(None),
-        });
-        let target = HeaderTarget::alloc(mtm).set_ivars(HeaderTargetIvars {
-            bridge: bridge.clone(),
-        });
-        let target: Retained<HeaderTarget> = unsafe { msg_send![super(target), init] };
-        let picker = font_picker(mtm, &target);
-        for index in [0, 3] {
-            if picker
-                .itemAtIndex(index)
-                .is_none_or(|item| item.isEnabled())
-            {
-                return Err("Reader font menu section must be disabled".into());
-            }
-        }
-        for (index, expected) in [1, 2, 4, 5].into_iter().zip(ReaderFont::ALL) {
-            picker.selectItemAtIndex(index);
-            let _: () = unsafe { msg_send![&*target, readerFontChoice: &*picker] };
-            if bridge.font_choice.take() != Some(expected) || !bridge.actions.borrow().is_empty() {
-                return Err(
-                    "Reader font picker requires an article or mutates article actions".into(),
-                );
-            }
-        }
-        let document = RichDocument::parse(
-            "<h1>TitleToken</h1><h2>HeadingToken</h2><p>PlainToken <strong>BoldToken</strong> <em>ItalicToken</em> <strong><em>BothToken</em></strong> <a href='https://example.org/source'>ExternalToken</a> <a href='#note'>FootnoteToken</a> <code>CodeToken</code></p><table><tr><td>CellToken</td></tr></table><p id='note'>EndingToken</p><figcaption>MetadataToken</figcaption>",
-        );
-        let images = HashMap::new();
-        let text_view = NSTextView::initWithFrame(
-            NSTextView::alloc(mtm),
-            NSRect::new(NSPoint::new(0., 0.), NSSize::new(780., 900.)),
-        );
-        configure_text(&text_view);
-        let normalize = |family: &str| {
-            family
-                .chars()
-                .filter(|c| c.is_alphanumeric())
-                .flat_map(char::to_lowercase)
-                .collect::<String>()
-        };
-        let mut baseline = None;
-        let mut reports = Vec::new();
-        for family in ReaderFont::ALL {
-            let rtf = reader_rtf(&document, &images, 19., family)?;
-            let attributed = attributed_from_rtf(&document, &images, &rtf, 780., 1_000_000.)?;
-            let text = attributed.string();
-            let index = |needle: &str| -> Result<usize, String> {
-                let range = text.rangeOfString(&NSString::from_str(needle));
-                if range.location == usize::MAX {
-                    Err(format!("Font change lost {needle}"))
-                } else {
-                    Ok(range.location)
-                }
-            };
-            let font_at = |needle: &str| -> Result<Retained<NSFont>, String> {
-                unsafe {
-                    attributed.attribute_atIndex_effectiveRange(
-                        NSFontAttributeName,
-                        index(needle)?,
-                        std::ptr::null_mut(),
-                    )
-                }
-                .ok_or_else(|| format!("Missing native font for {needle}"))?
-                .downcast::<NSFont>()
-                .map_err(|_| format!("Invalid native font for {needle}"))
-            };
-            let mut observed = serde_json::Map::new();
-            for (needle, bold, italic) in [
-                ("TitleToken", true, false),
-                ("HeadingToken", true, false),
-                ("PlainToken", false, false),
-                ("BoldToken", true, false),
-                ("ItalicToken", false, true),
-                ("BothToken", true, true),
-                ("CellToken", false, false),
-                ("EndingToken", false, false),
-            ] {
-                let font = font_at(needle)?;
-                let actual = font
-                    .familyName()
-                    .ok_or("Native font has no family")?
-                    .to_string();
-                if normalize(&actual) != normalize(family.family()) {
-                    return Err(format!("{} decoded {needle} as {actual}", family.family()));
-                }
-                let traits = manager.traitsOfFont(&font);
-                if traits.contains(NSFontTraitMask::BoldFontMask) != bold
-                    || traits.contains(NSFontTraitMask::ItalicFontMask) != italic
-                {
-                    return Err(format!(
-                        "{} lost bold/italic traits for {needle}: {}",
-                        family.family(),
-                        font.fontName()
-                    ));
-                }
-                observed.insert(needle.into(),serde_json::json!({"family":actual,"name":font.fontName().to_string(),"bold":bold,"italic":italic}));
-            }
-            if normalize(
-                &font_at("CodeToken")?
-                    .familyName()
-                    .ok_or("Code font missing")?
-                    .to_string(),
-            ) != "menlo"
-            {
-                return Err("Reader font change replaced Menlo code".into());
-            }
-            if normalize(
-                &font_at("MetadataToken")?
-                    .familyName()
-                    .ok_or("Metadata font missing")?
-                    .to_string(),
-            ) != "helvetica"
-            {
-                return Err("Reader font change replaced system metadata font".into());
-            }
-            let mut links = Vec::new();
-            for needle in ["ExternalToken", "FootnoteToken"] {
-                let value = unsafe {
-                    attributed.attribute_atIndex_effectiveRange(
-                        NSLinkAttributeName,
-                        index(needle)?,
-                        std::ptr::null_mut(),
-                    )
-                }
-                .ok_or_else(|| format!("Reader font change lost {needle} link"))?;
-                let description: Retained<NSString> = unsafe { msg_send![&*value, description] };
-                links.push((index(needle)?, description.to_string()));
-            }
-            let current = (text.to_string(), links);
-            if baseline
-                .as_ref()
-                .is_some_and(|expected| expected != &current)
-            {
-                return Err("Reader font change altered text or link targets".into());
-            }
-            let prior_selection = text_view.selectedRange();
-            replace_text(&text_view, &attributed, baseline.is_some())?;
-            if baseline.is_some() && text_view.selectedRange() != prior_selection {
-                return Err("Reader font change reset native selection".into());
-            }
-            text_view.setSelectedRange(NSRange::new(index("PlainToken")?, 10));
-            baseline = Some(current);
-            reports.push(serde_json::json!({"requested_family":family.family(),"observed_fonts":observed,"code_family":"Menlo","metadata_family":"Helvetica","text_and_links_unchanged":true,"selection_preserved":true}));
-        }
-        let recovery_id = crate::domain::ArticleId("synthetic-recovery-proof".into());
-        *bridge.header.borrow_mut() = Some(ReaderHeader {
-            article_id: recovery_id.clone(),
-            publication: "Synthetic publication".into(),
-            title: "A retained reading copy".into(),
-            metadata: "Synthetic metadata".into(),
-            read: false,
-            archived: false,
-            fetch_info: Some("Fetched today".into()),
-            notice: Some(ReaderNotice::Recovery {
-                title: "Your reading copy is still available".into(),
-                summary: "You can keep reading the retained copy.".into(),
-                details: "Synthetic exact failure details".into(),
-            }),
-        });
-        let details_button = unsafe {
-            NSButton::buttonWithTitle_target_action(
-                &NSString::from_str("Details"),
-                Some(&target),
-                Some(sel!(readerAction:)),
-                mtm,
-            )
-        };
-        details_button.setTag(4);
-        let selected = text_view.selectedRange();
-        let _: () = unsafe { msg_send![&*target, readerAction: &*details_button] };
-        let actions = std::mem::take(&mut *bridge.actions.borrow_mut());
-        if !matches!(actions.as_slice(), [ReaderAction { article_id, kind: ReaderActionKind::Details { title, message } }]
-            if article_id == &recovery_id && title == "Your reading copy is still available" && message == "Synthetic exact failure details")
-        {
-            return Err(
-                "Native recovery Details did not preserve its exact article/title/message".into(),
-            );
-        }
-        if text_view.selectedRange() != selected {
-            return Err("Native recovery Details changed text selection".into());
-        }
-        if let Some(header) = bridge.header.borrow_mut().as_mut() {
-            header.notice = Some(ReaderNotice::Info("Fetched today".into()));
-        }
-        let _: () = unsafe { msg_send![&*target, readerAction: &*details_button] };
-        if !bridge.actions.borrow().is_empty() {
-            return Err("Native Details routed an action without a recovery notice".into());
-        }
-        Ok(
-            serde_json::json!({"families":reports,"runtime":"Rust + AppKit font attributes","windows_opened":0,"native_picker":{"choices":4,"disabled_section_headers":2,"works_without_article":true,"article_actions_unchanged":true},"recovery_details":{"exact_article_title_message":true,"selection_preserved":true,"inactive_without_recovery":true}}),
-        )
-    }
     /// AppKit owns continuous document selection, links, accessibility, and body scrolling.
     /// The surrounding navigation and reader toolbar remain egui.
     pub struct NativeRichView {
@@ -3661,13 +3192,11 @@ pub mod native {
             } else {
                 "Archive"
             }));
-            let (title, notice, warning, recovery) = match &header.notice {
-                Some(ReaderNotice::Info(message)) => ("", message.as_str(), false, false),
-                Some(ReaderNotice::Warning(message)) => ("", message.as_str(), true, false),
+            let (title, notice, recovery) = match &header.notice {
                 Some(ReaderNotice::Recovery { title, summary, .. }) => {
-                    (title.as_str(), summary.as_str(), true, true)
+                    (title.as_str(), summary.as_str(), true)
                 }
-                None => ("", "", false, false),
+                None => ("", "", false),
             };
             self.notice_title.setString(&NSString::from_str(title));
             self.notice_title
@@ -3685,8 +3214,6 @@ pub mod native {
             self.notice_text
                 .setTextColor(Some(&native_color(if recovery {
                     colors.ink
-                } else if warning {
-                    colors.warning
                 } else {
                     colors.muted
                 })));
@@ -4027,29 +3554,6 @@ pub mod native {
             {
                 window.makeFirstResponder(Some(&self.parent));
             }
-        }
-        fn focused_text(&self) -> Retained<NSTextView> {
-            self.parent
-                .window()
-                .and_then(|window| window.firstResponder())
-                .and_then(|responder| responder.downcast::<NSTextView>().ok())
-                .filter(|text| text.isDescendantOf(&self.scroll))
-                .unwrap_or_else(|| self.text.clone())
-        }
-        pub fn select_all(&self) {
-            unsafe {
-                self.focused_text().selectAll(None);
-            }
-        }
-        pub fn copy(&self) {
-            unsafe {
-                self.focused_text().copy(None);
-            }
-        }
-        pub fn selected_text(&self) -> String {
-            let text = self.focused_text();
-            let range = text.selectedRange();
-            text.string().substringWithRange(range).to_string()
         }
     }
     impl Drop for NativeRichView {

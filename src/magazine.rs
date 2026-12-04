@@ -1,5 +1,6 @@
 //! Ordered immutable snapshots, separate presentation repairs, generated originals and PDF proofs.
 use crate::domain::{ArticleId, CopyStatus, MagazineId, OWNER};
+use crate::extraction::escape;
 use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -1735,13 +1736,6 @@ pub fn add_repair(connection: &mut Connection, input: &RepairInput) -> Result<Re
         reservation.finish()?;
     }
     Ok(asset)
-}
-fn escape(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
 }
 fn presented(article: &Snapshot) -> Result<String> {
     let fragment = scraper::Html::parse_fragment(&article.html);

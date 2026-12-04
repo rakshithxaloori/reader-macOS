@@ -1,4 +1,5 @@
 //! Foreground acquisition. Publisher bytes are disposable; library state is not.
+use crate::extraction::escape;
 use crate::{
     backend::Event,
     db_compat,
@@ -23,13 +24,6 @@ pub struct Acquired {
     pub copy: extraction::Extraction,
     pub media: Vec<CachedMedia>,
     pub fetched_at: String,
-}
-fn escape(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
 }
 fn image_sources(html: &str) -> Vec<String> {
     let mut seen = HashSet::new();

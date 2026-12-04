@@ -27,8 +27,6 @@ pub enum Icon {
     Warning,
     Grip,
     Upload,
-    Play,
-    Eye,
     Sun,
     Moon,
     Filter,
@@ -260,21 +258,6 @@ pub fn draw(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
             line(&[(12., 17.), (12., 3.)]);
             line(&[(7., 8.), (12., 3.), (17., 8.)]);
             line(&[(3., 17.), (3., 21.), (21., 21.), (21., 17.)]);
-        }
-        Icon::Play => line(&[(7., 4.), (21., 12.), (7., 20.), (7., 4.)]),
-        Icon::Eye => {
-            line(&[
-                (2., 12.),
-                (6., 7.),
-                (12., 5.),
-                (18., 7.),
-                (22., 12.),
-                (18., 17.),
-                (12., 19.),
-                (6., 17.),
-                (2., 12.),
-            ]);
-            painter.circle_stroke(p(12., 12.), size * 3. / 24., stroke);
         }
     }
 }

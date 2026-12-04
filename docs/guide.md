@@ -149,8 +149,7 @@ uses an isolated toolchain in ignored `.local/toolchain` when one is present.
 Dependencies are locked in `Cargo.lock`.
 
 Development and test builds retain line tables for backtraces and disable
-incremental state to limit disk use. Separate proof targets isolate concurrent
-builds; remove their generated output when verification is complete. See
+incremental state to limit disk use. See
 [storage audit and cleanup](storage.md) for the repeatable commands.
 
 ```sh
@@ -162,9 +161,9 @@ The verifier runs formatting, strict Clippy, all synthetic tests, and the releas
 build sequentially. It writes private logs under `.local/verification`.
 Packaging creates and verifies a signed local `.app` with this app's own identity.
 
-Synthetic tests, native rendering proofs, assembled UI checks, live phone
-pairing, and physical print review are distinct evidence. See [native ownership](architecture.md),
-[rendering proofs](rendering-compatibility.md), and
+Synthetic tests, assembled UI checks, live phone pairing, and physical print
+review are distinct evidence. See [native ownership](architecture.md),
+[rendering](rendering-compatibility.md), and
 [WhatsApp compatibility](whatsapp-compatibility.md).
 
 ### Application appearance

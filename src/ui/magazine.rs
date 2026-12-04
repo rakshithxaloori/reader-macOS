@@ -334,9 +334,6 @@ impl State {
             self.edit_baseline = self.editing.as_ref().map(draft_signature);
         }
     }
-    pub fn is_open(&self) -> bool {
-        self.edition.is_some() || self.editing.is_some() || self.plans.is_some() || self.loading
-    }
 }
 pub fn draw(ui: &mut Ui, issues: &[Magazine], state: &mut State, actions: &mut Vec<Action>) {
     let colors = crate::theme::palette(ui.ctx());
