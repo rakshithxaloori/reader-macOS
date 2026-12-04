@@ -5,6 +5,22 @@ All notable changes to Reader (formerly Read Later and Reading List) are recorde
 a library conversion, a minor version for features and redesigns, and a patch
 version for fixes. Each release is a `vX.Y.Z` tag on `main`.
 
+## [Unreleased]
+
+### Fixed
+- Archiving and deleting no longer stop working after about 48,800 of them:
+  the article cache index now stays bounded.
+- A crash while replacing a saved local copy no longer loses the copy.
+- RSS and article intake start again after a crash even when the old worker's
+  process ID was reused.
+- A feed whose item content quotes an HTML `<!DOCTYPE>` is no longer rejected.
+- Quitting or pausing intake mid-download no longer uses up one of an
+  article's retries.
+- Private addresses wrapped in 6to4 IPv6 (2002::/16) and IPv6 documentation
+  space (3fff::/20) are refused like other private addresses.
+- An update download whose declared size equals the size cap is checked against
+  that size.
+
 ## [0.3.9] - 2026-11-26
 
 ### Changed

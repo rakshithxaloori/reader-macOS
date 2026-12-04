@@ -139,7 +139,9 @@ pub fn bare_jid(value: &str) -> String {
     let Some((user, server)) = value.split_once('@') else {
         return value.into();
     };
-    let user = match user.rsplit_once(':') {
+    // Strip one `:device` suffix. Splitting at the first colon keeps the
+    // result a fixed point: what remains has no colon to strip again.
+    let user = match user.split_once(':') {
         Some((bare, device))
             if !device.is_empty() && device.bytes().all(|byte| byte.is_ascii_digit()) =>
         {

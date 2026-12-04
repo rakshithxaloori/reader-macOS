@@ -93,13 +93,22 @@ fn alive(pid: u32) -> bool {
     i32::try_from(pid).ok().is_some_and(|pid| unsafe { kill(pid, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() != Some(3))
 }
 pub fn claim_worker(c: &mut Connection) -> Result<Option<WorkerLease>> {
+    claim(c, None)
+}
+/// Claim the lease while holding `intake.lock`. Every intake worker holds that
+/// lock for as long as it runs, so a leader row left behind is from a worker
+/// that has exited, even when its PID now belongs to another process.
+pub fn claim_locked_worker(c: &mut Connection, lock: &File) -> Result<WorkerLease> {
+    claim(c, Some(lock))?.context("Intake lease could not be claimed")
+}
+fn claim(c: &mut Connection, lock: Option<&File>) -> Result<Option<WorkerLease>> {
     let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let existing: Option<u32> = tx
         .query_row("SELECT process_id FROM worker_leader WHERE id=1", [], |r| {
             r.get(0)
         })
         .optional()?;
-    if existing.is_some_and(alive) {
+    if lock.is_none() && existing.is_some_and(alive) {
         return Ok(None);
     }
     let lease = WorkerLease {
@@ -189,7 +198,8 @@ pub fn release_worker(c: &mut Connection, lease: &WorkerLease) -> Result<()> {
         |r| r.get(0),
     )?;
     if current {
-        tx.execute("UPDATE jobs SET state='queued',lease_until=NULL,lease_token=NULL,run_at=now() WHERE state='running' AND EXISTS(SELECT 1 FROM native_intake_attempts a WHERE a.token=jobs.lease_token AND a.process_token=?1)",[&lease.token])?;
+        // Like a lease expiry, a disable or Quit does not spend an attempt.
+        tx.execute("UPDATE jobs SET state='queued',attempts=MAX(attempts-1,0),lease_until=NULL,lease_token=NULL,run_at=now() WHERE state='running' AND EXISTS(SELECT 1 FROM native_intake_attempts a WHERE a.token=jobs.lease_token AND a.process_token=?1)",[&lease.token])?;
         tx.execute("UPDATE native_intake_attempts SET finished_at=now(),outcome='interrupted' WHERE process_token=?1 AND finished_at IS NULL",[&lease.token])?;
     }
     tx.execute(
@@ -372,14 +382,33 @@ pub fn persist_capture(
     tx.commit()?;
     Ok(id)
 }
+/// Whether the prolog, before the root element, declares a DTD. Entities can
+/// only be declared there; a DOCTYPE quoted in CDATA content is just text.
+pub fn declares_dtd(xml: &str) -> bool {
+    let mut rest = xml.trim_start_matches('\u{feff}');
+    loop {
+        rest = rest.trim_start();
+        let skip = if rest.starts_with("<?") {
+            rest.find("?>").map(|i| i + 2)
+        } else if let Some(comment) = rest.strip_prefix("<!--") {
+            comment.find("-->").map(|i| i + 7)
+        } else {
+            // After declarations and comments, `<!` can only start a DOCTYPE.
+            return rest.starts_with("<!");
+        };
+        match skip {
+            Some(n) => rest = &rest[n..],
+            None => return true,
+        }
+    }
+}
 /// Upper bound for one lean RSS entry: bounded URL, titles, author, preview,
 /// identity/provenance rows, their indexes, and WAL page amplification.
 const REPLAY_ENTRY_BYTES: u64 = 64 * 1024;
 pub fn replay_capture(c: &mut Connection, lease: &WorkerLease, job: &Job, id: &str) -> Result<()> {
     let (xml,url):(String,String)=c.query_row("SELECT x.xml,f.url FROM feed_captures x JOIN feeds f ON f.id=x.feed_id AND f.user_id=x.user_id WHERE x.user_id=?1 AND x.id=?2 AND x.feed_id=?3 AND length(CAST(x.xml AS BLOB))<=5242880",params![OWNER,id,job.target_id],|r|Ok((r.get(0)?,r.get(1)?)))?;
-    let upper = xml.to_ascii_uppercase();
     ensure!(
-        !upper.contains("<!DOCTYPE") && !upper.contains("<!ENTITY"),
+        !declares_dtd(&xml),
         "Feeds containing XML entities are unsupported"
     );
     let parsed = feed_rs::parser::parse(xml.as_bytes()).context("Feed XML could not be parsed")?;
@@ -1060,7 +1089,7 @@ pub fn spawn(
                 let mut active:Option<(File,WorkerLease)>=None;
                 loop{
                     if active.is_none(){match rx.recv().await{Some(Command::Enable(true))=>{
-                        let attempt=(||->Result<(File,WorkerLease)>{let file=lock(&config)?;let lease=claim_worker(&mut c)?.context("Another process owns the intake lease")?;Ok((file,lease))})();
+                        let attempt=(||->Result<(File,WorkerLease)>{let file=lock(&config)?;let lease=claim_locked_worker(&mut c,&file)?;Ok((file,lease))})();
                         match attempt{Ok(owner)=>{active=Some(owner);emit(&events,&wake,Event::State{enabled:true,error:None})},Err(e)=>emit(&events,&wake,Event::State{enabled:false,error:Some(e.to_string())})}
                     },Some(Command::Quit)|None=>break,_=>{}}continue}
                     let lease=active.as_ref().expect("active owner").1.clone();
