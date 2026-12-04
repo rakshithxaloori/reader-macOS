@@ -40,6 +40,9 @@ fn media_limit(mime_type: &str) -> u64 {
 pub const DEFAULT_BUNDLE_BYTES: u64 = 45_000_000;
 const INDEX_LIMIT: u64 = 2_000_000;
 const TTL_SECONDS: i64 = 7 * 24 * 60 * 60;
+/// Per-article generations kept before they fold into `Index::floor`. Each
+/// costs about 41 index bytes, so this stays far below `INDEX_LIMIT`.
+const GENERATION_LIMIT: usize = 10_000;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CachedMedia {
@@ -83,6 +86,19 @@ struct Index {
     clock: i64,
     entries: BTreeMap<String, Entry>,
     generations: BTreeMap<String, u64>,
+    /// The generation of every article absent from `generations`. Raising it
+    /// folds the map away without ever lowering any article's generation.
+    #[serde(default)]
+    floor: u64,
+}
+impl Index {
+    fn generation(&self, article_id: &str) -> u64 {
+        self.generations
+            .get(article_id)
+            .copied()
+            .unwrap_or(self.floor)
+            .max(self.floor)
+    }
 }
 #[derive(Serialize, Deserialize)]
 struct Entry {
@@ -569,17 +585,34 @@ impl Storage {
             self.save_index(&index)?;
         }
         // Saved copies publish by renaming a complete hidden directory, so a
-        // hidden leftover is always an interrupted write.
+        // hidden leftover is an interrupted write. A `.previous` copy whose
+        // replacement never landed is the user's copy and goes back in place.
         for entry in fs::read_dir(self.saved())? {
             let entry = entry?;
-            if entry.file_name().to_string_lossy().starts_with('.') {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
                 ensure!(
                     entry.file_type()?.is_dir(),
                     "Invalid interrupted saved copy"
                 );
-                fs::remove_dir_all(entry.path())?;
+                self.restore_or_remove_saved(&entry.path(), &name)?;
             }
         }
+        Ok(())
+    }
+    fn restore_or_remove_saved(&self, path: &Path, name: &str) -> Result<()> {
+        let original = name
+            .strip_prefix('.')
+            .and_then(|n| n.strip_suffix(".previous"))
+            .filter(|n| n.len() == 64 && n.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map(|n| self.saved().join(n));
+        match original {
+            Some(target) if fs::symlink_metadata(&target).is_err() => {
+                fs::rename(path, &target)?;
+            }
+            _ => fs::remove_dir_all(path)?,
+        }
+        File::open(self.saved())?.sync_all()?;
         Ok(())
     }
     pub fn require(&self, bytes: u64) -> Result<Reservation> {
@@ -606,7 +639,7 @@ impl Storage {
     }
     pub fn cache_generation(&self, article_id: &str) -> Result<u64> {
         let _guard = self.lock()?;
-        Ok(*self.read_index()?.generations.get(article_id).unwrap_or(&0))
+        Ok(self.read_index()?.generation(article_id))
     }
     /// Reclaim disposable payloads before reserving complete magazine work.
     pub fn clear_cache(&self) -> Result<()> {
@@ -623,13 +656,21 @@ impl Storage {
         let mut index = self.read_index()?;
         self.remove_entry(&mut index, article_id)?;
         let next = index
-            .generations
-            .get(article_id)
-            .copied()
-            .unwrap_or(0)
+            .generation(article_id)
             .checked_add(1)
             .context("Cache generation overflow")?;
         index.generations.insert(article_id.to_owned(), next);
+        // Generations only fence downloads that began before an invalidation.
+        // Folding them into one floor at or above every one of them keeps the
+        // index bounded; at worst an unrelated in-flight download is not cached.
+        if index.generations.len() > GENERATION_LIMIT {
+            index.floor = index
+                .generations
+                .values()
+                .copied()
+                .fold(index.floor, u64::max);
+            index.generations.clear();
+        }
         self.save_index(&index)?;
         Ok(next)
     }
@@ -694,7 +735,7 @@ impl Storage {
         }
         let _guard = self.lock()?;
         let mut index = self.read_index()?;
-        if index.generations.get(article_id).copied().unwrap_or(0) != epoch {
+        if index.generation(article_id) != epoch {
             return Ok(false);
         }
         let mut disk = DiskArticle {
@@ -826,8 +867,15 @@ impl Storage {
             }
             Ok(())
         })();
-        if result.is_err() && fs::symlink_metadata(&staging).is_ok() {
-            let _ = fs::remove_dir_all(&staging);
+        if result.is_err() {
+            if fs::symlink_metadata(&staging).is_ok() {
+                let _ = fs::remove_dir_all(&staging);
+            }
+            // Put the earlier copy back if its replacement never landed.
+            let previous = self.saved().join(format!(".{name}.previous"));
+            if fs::symlink_metadata(&previous).is_ok() {
+                let _ = self.restore_or_remove_saved(&previous, &format!(".{name}.previous"));
+            }
         }
         result
     }

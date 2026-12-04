@@ -390,7 +390,8 @@ async fn download(version: Version, destination: &Path) -> Result<()> {
         }
     }
     let mut response = response.context("The release has no Reader.dmg")?;
-    let expected = response.content_length().unwrap_or(MAX_IMAGE_BYTES);
+    let declared = response.content_length();
+    let expected = declared.unwrap_or(MAX_IMAGE_BYTES);
     ensure!(
         expected <= MAX_IMAGE_BYTES,
         "The release image is unexpectedly large"
@@ -413,14 +414,16 @@ async fn download(version: Version, destination: &Path) -> Result<()> {
     }
     file.sync_all()?;
     ensure!(
-        response_complete(written, expected),
+        response_complete(written, declared),
         "The download ended early"
     );
     Ok(())
 }
 
-fn response_complete(written: u64, expected: u64) -> bool {
-    written > 0 && (expected == MAX_IMAGE_BYTES || written == expected)
+/// A download is complete when it is non-empty and, if the server declared a
+/// length, exactly that long.
+fn response_complete(written: u64, declared: Option<u64>) -> bool {
+    written > 0 && declared.is_none_or(|length| written == length)
 }
 
 /// The bundle at `app` is intact and is the release we asked for.
@@ -629,10 +632,12 @@ mod tests {
 
     #[test]
     fn downloads_must_match_their_declared_length() {
-        assert!(response_complete(10, 10));
-        assert!(!response_complete(9, 10));
-        assert!(!response_complete(0, MAX_IMAGE_BYTES));
-        assert!(response_complete(5, MAX_IMAGE_BYTES));
+        assert!(response_complete(10, Some(10)));
+        assert!(!response_complete(9, Some(10)));
+        assert!(!response_complete(0, None));
+        assert!(response_complete(5, None));
+        // A declared length equal to the cap is still a declared length.
+        assert!(!response_complete(5, Some(MAX_IMAGE_BYTES)));
     }
 
     /// A fake signed Reader.app at `version` inside a new disk image.

@@ -36,7 +36,15 @@ pub fn public_ip(ip: IpAddr) -> bool {
                 let [a, b] = [s[6].to_be_bytes(), s[7].to_be_bytes()];
                 return public_ip(IpAddr::V4([a[0], a[1], b[0], b[1]].into()));
             }
-            (s[0] & 0xe000) == 0x2000 && !(s[0] == 0x2001 && (s[1] == 0xdb8 || s[1] < 0x200))
+            // 6to4 (2002::/16) wraps an IPv4 address in its next 32 bits.
+            if s[0] == 0x2002 {
+                let [a, b] = [s[1].to_be_bytes(), s[2].to_be_bytes()];
+                return public_ip(IpAddr::V4([a[0], a[1], b[0], b[1]].into()));
+            }
+            // 3fff::/20 is documentation space (RFC 9637).
+            (s[0] & 0xe000) == 0x2000
+                && !(s[0] == 0x2001 && (s[1] == 0xdb8 || s[1] < 0x200))
+                && !(s[0] == 0x3fff && s[1] < 0x1000)
         }
     }
 }
@@ -361,11 +369,15 @@ mod tests {
             assert!(public_ip(ip.parse().unwrap()), "{ip}");
         }
         assert!(public_ip("64:ff9b::c000:4e0c".parse().unwrap())); // NAT64 192.0.78.12
+        assert!(public_ip("2002:808:808::1".parse().unwrap())); // 6to4 8.8.8.8
+        assert!(public_ip("3fff:1000::1".parse().unwrap())); // just past 3fff::/20
         for ip in [
             "192.0.0.9",
             "192.0.2.1",
             "::ffff:192.0.2.1",
             "64:ff9b::a00:1",
+            "2002:c0a8:101::1", // 6to4 wrapping 192.168.1.1
+            "3fff::1",          // documentation, RFC 9637
         ] {
             assert!(!public_ip(ip.parse().unwrap()), "{ip}");
         }
