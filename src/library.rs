@@ -1,14 +1,63 @@
 use crate::domain::*;
 use anyhow::{Result, ensure};
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter, types::Value};
 
-const FILTER: &str = "a.user_id=?1 AND a.deleted_at IS NULL
-AND (?7<>'' OR CASE ?2 WHEN 'archive' THEN a.archived_at IS NOT NULL WHEN 'favorites' THEN a.favorited_at IS NOT NULL ELSE a.archived_at IS NULL END)
-AND (?7<>'' OR ?2='favorites' OR CASE WHEN ?3='unread' THEN a.read_at IS NULL ELSE a.read_at IS NOT NULL END)
-AND (?7='' OR EXISTS(SELECT 1 FROM sources f WHERE f.user_id=a.user_id AND f.article_id=a.id AND f.kind='rss' AND substr(f.source_key,1,length(?7)+1)=?7||':'))
-AND (?4='' OR instr(lower(a.title || ' ' || coalesce(a.author,'') || ' ' || a.url || ' ' || a.site || ' ' || a.excerpt),lower(?4))>0)
-AND (?5='' OR publication_hostname(a.url)=?5)
-AND (?6='all' OR (?6='saved')=EXISTS(SELECT 1 FROM sources s WHERE s.user_id=a.user_id AND s.article_id=a.id AND s.kind<>'rss'))";
+/// One query's article filter, built only from the clauses it uses. A filter
+/// whose clauses depend on bound parameters cannot use an index, so every list
+/// page, count and grouping scanned the whole library; built clauses let
+/// SQLite answer Inbox and Archive pages from `article_saved_scope`.
+struct Filter {
+    sql: String,
+    values: Vec<Value>,
+}
+impl Filter {
+    fn new(q: &Query) -> Self {
+        let mut filter = Self {
+            sql: "a.user_id=?1 AND a.deleted_at IS NULL".into(),
+            values: vec![Value::Text(OWNER.into())],
+        };
+        // A feed lists every article from that feed, whatever its state.
+        if q.feed.is_empty() {
+            filter.sql.push_str(match q.scope {
+                Scope::Archive => " AND a.archived_at IS NOT NULL",
+                Scope::Favorites => " AND a.favorited_at IS NOT NULL",
+                Scope::Inbox => " AND a.archived_at IS NULL",
+            });
+            if q.scope != Scope::Favorites {
+                filter.sql.push_str(if q.read == ReadFilter::Read {
+                    " AND a.read_at IS NOT NULL"
+                } else {
+                    " AND a.read_at IS NULL"
+                });
+            }
+        } else {
+            // Source keys are `feed:item`; a key range is the prefix match.
+            let feed = filter.bind(q.feed.clone());
+            filter.sql.push_str(&format!(" AND a.id IN (SELECT f.article_id FROM sources f WHERE f.user_id=?1 AND f.kind='rss' AND f.source_key>={feed}||':' AND f.source_key<{feed}||';')"));
+        }
+        if !q.search.is_empty() {
+            let search = filter.bind(q.search.clone());
+            filter.sql.push_str(&format!(" AND instr(lower(a.title || ' ' || coalesce(a.author,'') || ' ' || a.url || ' ' || a.site || ' ' || a.excerpt),lower({search}))>0"));
+        }
+        if !q.publication.is_empty() {
+            let publication = filter.bind(q.publication.clone());
+            filter
+                .sql
+                .push_str(&format!(" AND publication_hostname(a.url)={publication}"));
+        }
+        let deliberate = "EXISTS(SELECT 1 FROM sources s WHERE s.user_id=a.user_id AND s.article_id=a.id AND s.kind<>'rss')";
+        match q.origin {
+            Origin::All => {}
+            Origin::Saved => filter.sql.push_str(&format!(" AND {deliberate}")),
+            Origin::Rss => filter.sql.push_str(&format!(" AND NOT {deliberate}")),
+        }
+        filter
+    }
+    fn bind(&mut self, value: impl Into<Value>) -> String {
+        self.values.push(value.into());
+        format!("?{}", self.values.len())
+    }
+}
 const COLUMNS: &str = "a.id,a.url,a.title,a.author,a.site,a.excerpt,a.word_count,a.status,a.error,a.published_at,a.saved_at,a.read_at,a.archived_at,
 EXISTS(SELECT 1 FROM sources s WHERE s.user_id=a.user_id AND s.article_id=a.id AND s.kind<>'rss'),
 EXISTS(SELECT 1 FROM magazine_exclusions e WHERE e.user_id=a.user_id AND e.article_id=a.id),
@@ -65,58 +114,51 @@ fn article_row(r: &Row<'_>) -> rusqlite::Result<Article> {
         favorited_at: r.get(18)?,
     })
 }
-fn query_values(q: &Query) -> [String; 7] {
-    [
-        OWNER.into(),
-        match q.scope {
-            Scope::Inbox => "active",
-            Scope::Favorites => "favorites",
-            Scope::Archive => "archive",
-        }
-        .into(),
-        if q.read == ReadFilter::Read {
-            "read"
-        } else {
-            "unread"
-        }
-        .into(),
-        q.search.clone(),
-        q.publication.clone(),
-        match q.origin {
-            Origin::All => "all",
-            Origin::Saved => "saved",
-            Origin::Rss => "discovered",
-        }
-        .into(),
-        q.feed.clone(),
-    ]
-}
 pub fn articles(c: &Connection, q: &Query, offset: usize) -> Result<Vec<Article>> {
+    articles_window(c, q, offset, 60)
+}
+/// Rows `offset..offset+limit` in list order, in one statement.
+pub fn articles_window(
+    c: &Connection,
+    q: &Query,
+    offset: usize,
+    limit: usize,
+) -> Result<Vec<Article>> {
     ensure!(
         q.search.len() <= 300
             && q.publication.len() <= 500
             && q.feed.len() <= 100
-            && offset <= 1_000_000,
+            && offset <= 1_000_000
+            && limit <= 1_000_020,
         "Invalid article query"
     );
+    let mut filter = Filter::new(q);
+    let offset_param = filter.bind(offset as i64);
+    let limit_param = filter.bind(limit as i64);
+    let direction = if q.ascending { "ASC" } else { "DESC" };
+    // saved_at is never null, so its own tiebreak is redundant; spelling it
+    // out kept SQLite from reading Archive pages in index order.
+    let order = if q.sort == Sort::Saved {
+        format!("a.saved_at {direction},a.id")
+    } else {
+        format!(
+            "{} {direction} NULLS LAST,a.saved_at DESC,a.id",
+            q.sort.sql()
+        )
+    };
     let sql = format!(
-        "SELECT {COLUMNS} FROM articles a WHERE {FILTER} ORDER BY {} {} NULLS LAST,a.saved_at DESC,a.id LIMIT 60 OFFSET ?8",
-        q.sort.sql(),
-        if q.ascending { "ASC" } else { "DESC" }
+        "SELECT {COLUMNS} FROM articles a WHERE {} ORDER BY {order} LIMIT {limit_param} OFFSET {offset_param}",
+        filter.sql
     );
-    let v = query_values(q);
-    Ok(c.prepare(&sql)?
-        .query_map(
-            params![v[0], v[1], v[2], v[3], v[4], v[5], v[6], offset as i64],
-            article_row,
-        )?
+    Ok(c.prepare_cached(&sql)?
+        .query_map(params_from_iter(&filter.values), article_row)?
         .collect::<rusqlite::Result<_>>()?)
 }
 pub fn publications(c: &Connection, q: &Query) -> Result<Vec<Publication>> {
     let mut q = q.clone();
     q.publication.clear();
-    let v = query_values(&q);
-    let rows: Vec<(String, String, u32)> = c.prepare(&format!("SELECT publication_hostname(a.url),trim(a.site),count(*) FROM articles a WHERE {FILTER} GROUP BY 1,2"))?.query_map(params![v[0],v[1],v[2],v[3],v[4],v[5],v[6]],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+    let filter = Filter::new(&q);
+    let rows: Vec<(String, String, u32)> = c.prepare_cached(&format!("SELECT publication_hostname(a.url),trim(a.site),count(*) FROM articles a WHERE {} GROUP BY 1,2", filter.sql))?.query_map(params_from_iter(&filter.values),|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
     // One pass groups by host; the most frequent non-empty label names it.
     let mut by_host = std::collections::BTreeMap::<String, (u32, Option<(u32, String)>)>::new();
     for (host, site, count) in rows {
@@ -139,15 +181,20 @@ pub fn publications(c: &Connection, q: &Query) -> Result<Vec<Publication>> {
     Ok(out)
 }
 pub fn matching_count(c: &Connection, q: &Query) -> Result<u32> {
-    let v = query_values(q);
-    Ok(c.query_row(
-        &format!("SELECT count(*) FROM articles a WHERE {FILTER}"),
-        params![v[0], v[1], v[2], v[3], v[4], v[5], v[6]],
-        |r| r.get(0),
-    )?)
+    let filter = Filter::new(q);
+    Ok(c.prepare_cached(&format!(
+        "SELECT count(*) FROM articles a WHERE {}",
+        filter.sql
+    ))?
+    .query_row(params_from_iter(&filter.values), |r| r.get(0))?)
 }
 pub fn counts(c: &Connection) -> Result<Counts> {
-    Ok(c.query_row("SELECT count(*),count(*) FILTER(WHERE archived_at IS NULL),count(*) FILTER(WHERE archived_at IS NULL AND read_at IS NULL),count(*) FILTER(WHERE archived_at IS NOT NULL) FROM articles WHERE user_id=?1 AND deleted_at IS NULL",[OWNER],|r|Ok(Counts{all:r.get(0)?,inbox:r.get(1)?,unread:r.get(2)?,archive:r.get(3)?}))?)
+    // Three index range counts; one filtered count read every row.
+    let live = "FROM articles WHERE user_id=?1 AND deleted_at IS NULL";
+    Ok(c.query_row(&format!("SELECT (SELECT count(*) {live} AND archived_at IS NULL),(SELECT count(*) {live} AND archived_at IS NULL AND read_at IS NULL),(SELECT count(*) {live} AND archived_at IS NOT NULL)"),[OWNER],|r|{
+        let (inbox, unread, archive) = (r.get(0)?, r.get(1)?, r.get(2)?);
+        Ok(Counts{all:inbox+archive,inbox,unread,archive})
+    })?)
 }
 pub fn metadata(c: &Connection, id: &ArticleId) -> Result<Article> {
     Ok(c.query_row(&format!("SELECT {COLUMNS} FROM articles a WHERE a.user_id=?1 AND a.id=?2 AND a.deleted_at IS NULL"),params![OWNER,id.0],article_row)?)
@@ -284,14 +331,13 @@ pub fn delete(c: &mut Connection, ids: &[ArticleId]) -> Result<usize> {
 /// Archive every article matching `q` (e.g. one publication). Reversible, so
 /// no count guard; reuses `update` to keep lean cache/media cleanup in one place.
 pub fn archive_matching(c: &mut Connection, q: &Query) -> Result<usize> {
-    let v = query_values(q);
+    let filter = Filter::new(q);
     let ids = c
         .prepare(&format!(
-            "SELECT a.id FROM articles a WHERE {FILTER} AND a.archived_at IS NULL"
+            "SELECT a.id FROM articles a WHERE {} AND a.archived_at IS NULL",
+            filter.sql
         ))?
-        .query_map(params![v[0], v[1], v[2], v[3], v[4], v[5], v[6]], |r| {
-            r.get::<_, String>(0)
-        })?
+        .query_map(params_from_iter(&filter.values), |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for id in &ids {
         update(c, &ArticleId(id.clone()), None, Some(true))?;
@@ -301,14 +347,13 @@ pub fn archive_matching(c: &mut Connection, q: &Query) -> Result<usize> {
 pub fn delete_matching(c: &mut Connection, q: &Query, expected: u32) -> Result<usize> {
     let _reservation = reserve_write(c, 131_072 + expected as u64 * 8192)?;
     let tx = c.transaction()?;
-    let v = query_values(q);
+    let filter = Filter::new(q);
     let ids = tx
         .prepare(&format!(
-            "SELECT a.id FROM articles a WHERE {FILTER} ORDER BY a.id"
+            "SELECT a.id FROM articles a WHERE {} ORDER BY a.id",
+            filter.sql
         ))?
-        .query_map(params![v[0], v[1], v[2], v[3], v[4], v[5], v[6]], |r| {
-            r.get::<_, String>(0)
-        })?
+        .query_map(params_from_iter(&filter.values), |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     ensure!(
         ids.len() == expected as usize,
@@ -443,16 +488,11 @@ pub fn stored_pdf(c: &Connection, id: &MagazineId) -> Result<Vec<u8>> {
         |r| r.get(0),
     )?)
 }
-/// Cached icons for grouped publication rows (lean libraries only).
-pub fn publication_logos(c: &Connection, pubs: &[Publication]) -> Result<Vec<(String, Vec<u8>)>> {
-    if !crate::db_compat::is_lean(c)? {
-        return Ok(vec![]);
-    }
-    crate::icons::cached(c, &crate::icons::host_requests(pubs))
-}
+/// Retained logos of a full-copy library. Lean libraries keep publication
+/// icons in the cache, which the backend reads once per window.
 pub fn logos(c: &Connection, articles: &[Article]) -> Result<Vec<(String, Vec<u8>)>> {
     if crate::db_compat::is_lean(c)? {
-        return crate::icons::cached_logos(c, articles);
+        return Ok(vec![]);
     }
     let mut out = vec![];
     let mut seen = std::collections::HashSet::new();
@@ -541,5 +581,117 @@ mod presentation_tests {
         let removed_pdf = magazines(&connection).unwrap().remove(0);
         assert_eq!(removed_pdf.paper_size, crate::magazine::PaperSize::A5);
         assert_eq!(removed_pdf.page_count, Some(12));
+    }
+    /// The filter as it was when every clause took a bound parameter; built
+    /// filters must select exactly the same rows in the same order.
+    const PARAMETER_FILTER: &str = "a.user_id=?1 AND a.deleted_at IS NULL
+AND (?7<>'' OR CASE ?2 WHEN 'archive' THEN a.archived_at IS NOT NULL WHEN 'favorites' THEN a.favorited_at IS NOT NULL ELSE a.archived_at IS NULL END)
+AND (?7<>'' OR ?2='favorites' OR CASE WHEN ?3='unread' THEN a.read_at IS NULL ELSE a.read_at IS NOT NULL END)
+AND (?7='' OR EXISTS(SELECT 1 FROM sources f WHERE f.user_id=a.user_id AND f.article_id=a.id AND f.kind='rss' AND substr(f.source_key,1,length(?7)+1)=?7||':'))
+AND (?4='' OR instr(lower(a.title || ' ' || coalesce(a.author,'') || ' ' || a.url || ' ' || a.site || ' ' || a.excerpt),lower(?4))>0)
+AND (?5='' OR publication_hostname(a.url)=?5)
+AND (?6='all' OR (?6='saved')=EXISTS(SELECT 1 FROM sources s WHERE s.user_id=a.user_id AND s.article_id=a.id AND s.kind<>'rss'))";
+
+    #[test]
+    fn built_filters_select_the_same_rows_in_the_same_order_as_parameter_filters() {
+        let mut c = connection();
+        // Feed "f1" must not match keys of "f10"; deleted rows never list.
+        for i in 0..90 {
+            let (kind, key) = match i % 4 {
+                0 => (ArrivalKind::Web, format!("https://saved.example/{i}")),
+                1 => (ArrivalKind::Rss, format!("f1:{i}")),
+                2 => (ArrivalKind::Rss, format!("f10:{i}")),
+                _ => (ArrivalKind::WhatsApp, format!("wa{i}")),
+            };
+            let host = ["www.alpha.example", "beta.example", "Gamma.example"][i % 3];
+            let title = format!("{} story {i}", ["Quantum", "river", "Policy"][i % 3]);
+            let (id, _) = save(
+                &mut c,
+                &format!("https://{host}/post/{i}"),
+                kind,
+                &key,
+                "x",
+                Some(&title),
+                None,
+            )
+            .unwrap();
+            if i % 9 == 0 {
+                save(
+                    &mut c,
+                    &format!("https://{host}/post/{i}"),
+                    ArrivalKind::Rss,
+                    &format!("f1:extra{i}"),
+                    "x",
+                    None,
+                    None,
+                )
+                .unwrap();
+            }
+            c.execute("UPDATE articles SET saved_at=?2,read_at=CASE WHEN ?3%3=0 THEN now() END,archived_at=CASE WHEN ?3%5<2 THEN now() END,favorited_at=CASE WHEN ?3%7=0 THEN now() END,deleted_at=CASE WHEN ?3%11=0 THEN now() END,author=CASE WHEN ?3%2=0 THEN 'Writer' END,word_count=?3%13,site=CASE WHEN ?3%4=0 THEN '' ELSE 'Site' END WHERE id=?1", params![id.0, format!("2026-01-{:02}", 1 + i % 20), i as i64]).unwrap();
+        }
+        let mut checked = 0;
+        for scope in [Scope::Inbox, Scope::Favorites, Scope::Archive] {
+            for read in [ReadFilter::Unread, ReadFilter::Read] {
+                for origin in [Origin::All, Origin::Saved, Origin::Rss] {
+                    for sort in Sort::ALL {
+                        for (search, publication, feed) in [
+                            ("", "", ""),
+                            ("QUANTUM", "", ""),
+                            ("", "alpha.example", ""),
+                            ("", "", "f1"),
+                            ("story", "beta.example", "f10"),
+                        ] {
+                            let mut q = Query::for_scope(scope);
+                            (q.read, q.origin, q.sort, q.ascending) =
+                                (read, origin, sort, checked % 2 == 0);
+                            (q.search, q.publication, q.feed) =
+                                (search.into(), publication.into(), feed.into());
+                            let values = [
+                                OWNER,
+                                match scope {
+                                    Scope::Inbox => "active",
+                                    Scope::Favorites => "favorites",
+                                    Scope::Archive => "archive",
+                                },
+                                if read == ReadFilter::Read {
+                                    "read"
+                                } else {
+                                    "unread"
+                                },
+                                search,
+                                publication,
+                                match origin {
+                                    Origin::All => "all",
+                                    Origin::Saved => "saved",
+                                    Origin::Rss => "discovered",
+                                },
+                                feed,
+                            ];
+                            let expected: Vec<String> = c.prepare(&format!("SELECT a.id FROM articles a WHERE {PARAMETER_FILTER} ORDER BY {} {} NULLS LAST,a.saved_at DESC,a.id", sort.sql(), if q.ascending { "ASC" } else { "DESC" })).unwrap().query_map(params_from_iter(values), |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+                            let actual: Vec<String> = articles_window(&c, &q, 0, 1000)
+                                .unwrap()
+                                .into_iter()
+                                .map(|a| a.id.0)
+                                .collect();
+                            assert_eq!(actual, expected, "{q:?}");
+                            assert_eq!(matching_count(&c, &q).unwrap() as usize, expected.len());
+                            let paged: Vec<String> = (0..expected.len().div_ceil(7) + 1)
+                                .flat_map(|page| articles_window(&c, &q, page * 7, 7).unwrap())
+                                .map(|a| a.id.0)
+                                .collect();
+                            assert_eq!(paged, expected);
+                            checked += usize::from(!expected.is_empty());
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 100, "the fixture must exercise non-empty lists");
+        let expected: (u32, u32, u32, u32) = c.query_row("SELECT count(*),count(*) FILTER(WHERE archived_at IS NULL),count(*) FILTER(WHERE archived_at IS NULL AND read_at IS NULL),count(*) FILTER(WHERE archived_at IS NOT NULL) FROM articles WHERE user_id=?1 AND deleted_at IS NULL", [OWNER], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
+        let actual = counts(&c).unwrap();
+        assert_eq!(
+            (actual.all, actual.inbox, actual.unread, actual.archive),
+            expected
+        );
     }
 }

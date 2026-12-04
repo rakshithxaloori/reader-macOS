@@ -106,12 +106,6 @@ fn logo(copy: Option<CachedArticle>) -> Option<Vec<u8>> {
             validate(&media.bytes).ok().map(|_| media.bytes)
         })
 }
-pub fn cached_logos(
-    connection: &rusqlite::Connection,
-    articles: &[Article],
-) -> Result<Vec<(String, Vec<u8>)>> {
-    cached(connection, &requests(articles))
-}
 pub fn host_requests(publications: &[crate::domain::Publication]) -> Vec<Request> {
     publications
         .iter()

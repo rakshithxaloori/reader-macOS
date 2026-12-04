@@ -820,6 +820,21 @@ fn decode_raster(bytes: &[u8]) -> Result<image::DynamicImage, image::ImageError>
     reader.decode()
 }
 
+/// Dimensions from the image header alone, under the same bounds as
+/// `decode_raster`. Cached rasters were fully decoded when they were acquired
+/// and are checksummed on every cache read, so layout needs only their size.
+fn raster_dimensions(bytes: &[u8]) -> Result<(u32, u32), String> {
+    let (width, height) = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?
+        .into_dimensions()
+        .map_err(|e| e.to_string())?;
+    if width == 0 || height == 0 || width > 16000 || height > 16000 {
+        return Err("Saved image exceeds decoder limits".into());
+    }
+    Ok((width, height))
+}
+
 /// Raster bytes are supplied by the database owner, never fetched during display.
 #[derive(Default)]
 pub struct RichReader {
@@ -1420,8 +1435,14 @@ pub fn native_rtf(
                             .and_then(|id| images.get(id))
                     });
                     if let Some(bytes) = bytes {
-                        decode_raster(bytes)
-                            .map_err(|e| format!("Saved raster could not decode: {e}"))?;
+                        // Magazines verify every pixel; the reader needs a valid header.
+                        if strict {
+                            decode_raster(bytes)
+                                .map_err(|e| format!("Saved raster could not decode: {e}"))?;
+                        } else {
+                            raster_dimensions(bytes)
+                                .map_err(|e| format!("Saved raster could not decode: {e}"))?;
+                        }
                         out.push_str("{\\pard\\qc ");
                         out.push_str(&image_marker(source_token, source));
                         out.push_str("\\par}\n");
@@ -1864,7 +1885,7 @@ pub mod native {
             }) else {
                 continue;
             };
-            let raster = super::decode_raster(bytes).map_err(|e| e.to_string())?;
+            let (raster_width, raster_height) = super::raster_dimensions(bytes)?;
             let marker = NSString::from_str(&super::image_marker(&document.source_sha256, source));
             let range = output.string().rangeOfString(&marker);
             if range.location == usize::MAX {
@@ -1881,11 +1902,11 @@ pub mod native {
             } else {
                 illustration_height
             };
-            let scale = (max_image_width / f64::from(raster.width()))
-                .min(max_image_height / f64::from(raster.height()))
+            let scale = (max_image_width / f64::from(raster_width))
+                .min(max_image_height / f64::from(raster_height))
                 .min(1.0);
-            let width = f64::from(raster.width()) * scale;
-            let height = f64::from(raster.height()) * scale;
+            let width = f64::from(raster_width) * scale;
+            let height = f64::from(raster_height) * scale;
             image.setSize(NSSize::new(width, height));
             let attachment = NSTextAttachment::new();
             attachment.setImage(Some(&image));

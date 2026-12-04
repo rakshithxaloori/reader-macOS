@@ -216,6 +216,7 @@ impl Backend {
             );
             let mut importing = true;
             let mut acquisition_generation = 0;
+            let mut delivered_logos = std::collections::HashSet::new();
             loop {
                 let command = if importing {
                     match rx.recv_timeout(std::time::Duration::from_millis(500)) {
@@ -386,12 +387,20 @@ impl Backend {
                             } = &mut event
                                 && db_compat::is_lean(&c).unwrap_or(false)
                             {
-                                // Icons already read from the cache need no
-                                // second cache read on the icon thread.
                                 // Visible article rows first, then grouped
                                 // publication rows; the icon worker dedupes hosts.
                                 let mut requests = crate::icons::requests(articles);
                                 requests.extend(crate::icons::host_requests(publications));
+                                // The window keeps every icon it is sent, so each
+                                // is read from the cache and validated only once.
+                                requests.retain(|r| !delivered_logos.contains(&r.key()));
+                                match crate::icons::cached(&c, &requests) {
+                                    Ok(cached) => *logos = cached,
+                                    Err(e) => {
+                                        let _ = tx.send(Event::Error(format!("{e:#}")));
+                                    }
+                                }
+                                delivered_logos.extend(logos.iter().map(|(key, _)| key.clone()));
                                 requests.retain(|r| !logos.iter().any(|(key, _)| *key == r.key()));
                                 for article in articles {
                                     article.logo_url = crate::icons::identity(article);
@@ -443,9 +452,13 @@ fn dispatch(c: &mut rusqlite::Connection, cmd: Command) -> anyhow::Result<Vec<Ev
             offset,
         } => {
             let articles = library::articles(c, &query, offset)?;
-            let publications = library::publications(c, &query)?;
-            let mut logos = library::logos(c, &articles)?;
-            logos.extend(library::publication_logos(c, &publications)?);
+            // A further page keeps the publications its first page listed.
+            let publications = if offset == 0 {
+                library::publications(c, &query)?
+            } else {
+                vec![]
+            };
+            let logos = library::logos(c, &articles)?;
             let total = library::matching_count(c, &query)?;
             Event::List {
                 generation,
@@ -464,19 +477,13 @@ fn dispatch(c: &mut rusqlite::Connection, cmd: Command) -> anyhow::Result<Vec<Ev
         } => {
             let snapshot = c.unchecked_transaction()?;
             let total = library::matching_count(&snapshot, &query)?;
-            let mut articles = vec![];
-            for offset in (0..loaded.clamp(60, 1_000_000)).step_by(60) {
-                let page = library::articles(&snapshot, &query, offset)?;
-                let done = page.len() < 60;
-                articles.extend(page);
-                if done {
-                    break;
-                }
-            }
+            // Every loaded page in one statement: paging with OFFSET rescanned
+            // all earlier rows for each page.
+            let window = loaded.clamp(60, 1_000_000).div_ceil(60) * 60;
+            let articles = library::articles_window(&snapshot, &query, 0, window)?;
             let has_more = articles.len() < (total as usize);
             let publications = library::publications(&snapshot, &query)?;
-            let mut logos = library::logos(&snapshot, &articles)?;
-            logos.extend(library::publication_logos(&snapshot, &publications)?);
+            let logos = library::logos(&snapshot, &articles)?;
             Event::List {
                 generation,
                 offset: 0,
