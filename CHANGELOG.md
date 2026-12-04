@@ -5,7 +5,22 @@ All notable changes to Reader (formerly Read Later and Reading List) are recorde
 a library conversion, a minor version for features and redesigns, and a patch
 version for fixes. Each release is a `vX.Y.Z` tag on `main`.
 
-## [Unreleased]
+## [0.3.10] - 2026-12-04
+
+### Changed
+- Lists, counts and tab switches are 5 to 20 times faster on big libraries:
+  filters use the saved-date index, counts are index range counts, and
+  refreshing a list after a change loads all loaded pages in one query.
+- Opening an article with photos no longer decodes its images on the main
+  thread; the reader reads image sizes from their headers.
+- Publication icons are read and checked once per session, and lists keep
+  their icons while reloading.
+- About 6,800 lines of dead code are gone: the standalone proof crates in
+  `proofs/` (the tests cover the same behaviour against the real code) and
+  the native helpers only they used. No visible change.
+- 23 property tests guard the fixes of past releases (`tests/regressions.rs`),
+  and invariant tests (`tests/invariants.rs`, `docs/invariants.md`) check the
+  app's implicit rules.
 
 ### Fixed
 - Archiving and deleting no longer stop working after about 48,800 of them:
