@@ -1,14 +1,15 @@
 //! Exact stored bytes are handed to macOS PDFKit. No regenerated viewer copy.
 #[cfg(target_os = "macos")]
 mod macos {
+    use crate::rich_content::native::native_color;
     use objc2::{
         AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained, sel,
     };
     use objc2_app_kit::{
         NSAccessibility, NSAppearance, NSAppearanceCustomization, NSAutoresizingMaskOptions,
         NSBackingStoreType, NSBezelStyle, NSBitmapImageFileType, NSBitmapImageRep, NSBox,
-        NSBoxType, NSButton, NSCellImagePosition, NSColor, NSColorRenderingIntent, NSColorSpace,
-        NSFont, NSImage, NSLineBreakMode, NSTextAlignment, NSTextField, NSView, NSWindow,
+        NSBoxType, NSButton, NSCellImagePosition, NSColorRenderingIntent, NSColorSpace, NSFont,
+        NSImage, NSLineBreakMode, NSTextAlignment, NSTextField, NSView, NSWindow,
         NSWindowStyleMask,
     };
     use objc2_foundation::{
@@ -95,15 +96,6 @@ mod macos {
         }
     }
 
-    fn native_color(color: egui::Color32) -> Retained<NSColor> {
-        NSColor::colorWithSRGBRed_green_blue_alpha(
-            f64::from(color.r()) / 255.,
-            f64::from(color.g()) / 255.,
-            f64::from(color.b()) / 255.,
-            1.,
-        )
-    }
-
     fn toolbar_button(
         mtm: MainThreadMarker,
         label: &str,
@@ -146,7 +138,6 @@ mod macos {
         pub view: Retained<PDFView>,
         pub document: Retained<PDFDocument>,
         pub original_sha256: String,
-        original_data: Retained<NSData>,
         toolbar: Retained<ViewerTarget>,
     }
     impl PdfWindow {
@@ -291,7 +282,6 @@ mod macos {
                 view,
                 document,
                 original_sha256: format!("{:x}", Sha256::digest(bytes)),
-                original_data: data,
                 toolbar,
             };
             viewer.set_appearance(crate::theme::Appearance::Light);
@@ -325,134 +315,6 @@ mod macos {
             for button in &toolbar.buttons {
                 button.setContentTintColor(Some(&native_color(colors.green)));
             }
-        }
-        pub fn page_count(&self) -> usize {
-            unsafe { self.document.pageCount() }
-        }
-        pub fn extracted_text(&self) -> String {
-            unsafe { self.document.string() }
-                .map(|s| s.to_string())
-                .unwrap_or_default()
-        }
-
-        /// Exercise real AppKit actions and PDFKit notifications with a disposable,
-        /// multi-page PDF. This changes only the viewer's page, zoom and geometry.
-        pub fn verify_toolbar_interactions(&self) -> Result<serde_json::Value, String> {
-            let pages = self.page_count();
-            if pages < 2 {
-                return Err("Toolbar proof requires at least two synthetic PDF pages".into());
-            }
-            let retained_sha = format!("{:x}", Sha256::digest(self.original_data.to_vec()));
-            if retained_sha != self.original_sha256 {
-                return Err("Viewer retained data differs from its original PDF".into());
-            }
-            let text = self.extracted_text();
-            let frame = self.view.frame();
-            for appearance in [
-                crate::theme::Appearance::Dark,
-                crate::theme::Appearance::Light,
-            ] {
-                self.set_appearance(appearance);
-                if self.page_count() != pages
-                    || self.view.frame() != frame
-                    || self.extracted_text() != text
-                    || format!("{:x}", Sha256::digest(self.original_data.to_vec())) != retained_sha
-                {
-                    return Err(
-                        "PDF appearance changed retained document or viewer geometry".into(),
-                    );
-                }
-            }
-            let toolbar = self.toolbar.ivars();
-            unsafe {
-                let first = self
-                    .document
-                    .pageAtIndex(0)
-                    .ok_or("First PDF page missing")?;
-                self.view.goToPage(&first);
-                self.view.layoutSubtreeIfNeeded();
-                self.toolbar.refresh();
-                if toolbar.buttons[0].isEnabled() || !toolbar.buttons[1].isEnabled() {
-                    return Err("PDF first-page navigation state is incorrect".into());
-                }
-                toolbar.buttons[1].performClick(None);
-                if toolbar.page_label.stringValue().to_string() != format!("Page 2 of {pages}") {
-                    return Err("Next-page button did not update the real PDF page label".into());
-                }
-                toolbar.buttons[0].performClick(None);
-                if toolbar.page_label.stringValue().to_string() != format!("Page 1 of {pages}") {
-                    return Err("Previous-page button did not return to page one".into());
-                }
-                // Bypass our actions to prove scrolling/keyboard-driven PDFKit
-                // navigation also reaches the notification-based page label.
-                let last = self
-                    .document
-                    .pageAtIndex(pages - 1)
-                    .ok_or("Last PDF page missing")?;
-                self.view.goToPage(&last);
-                if toolbar.page_label.stringValue().to_string()
-                    != format!("Page {pages} of {pages}")
-                    || toolbar.buttons[1].isEnabled()
-                {
-                    return Err("PDFKit page change did not update the toolbar boundary".into());
-                }
-                let before_zoom = self.view.scaleFactor();
-                toolbar.buttons[3].performClick(None);
-                if self.view.scaleFactor() <= before_zoom || self.view.autoScales() {
-                    return Err("PDF zoom-in action did not change the native scale".into());
-                }
-                let zoomed = self.view.scaleFactor();
-                toolbar.buttons[2].performClick(None);
-                if self.view.scaleFactor() >= zoomed {
-                    return Err("PDF zoom-out action did not change the native scale".into());
-                }
-                toolbar.buttons[4].performClick(None);
-                if !self.view.autoScales() {
-                    return Err("Fit page did not restore native automatic scaling".into());
-                }
-            }
-            self.window.setContentSize(NSSize::new(650., 420.));
-            self.view.layoutSubtreeIfNeeded();
-            let frame = self.view.frame();
-            if (frame.size.width - 650.).abs() > 1. || (frame.size.height - 364.).abs() > 1. {
-                return Err("PDF view did not resize below its fixed-height toolbar".into());
-            }
-            unsafe {
-                toolbar.buttons[5].performClick(None);
-                if toolbar.thumbnails.isHidden()
-                    || toolbar.thumbnails.PDFView().is_none()
-                    || self.view.frame().origin.x != 132.
-                    || (self.view.frame().size.width - 518.).abs() > 1.
-                {
-                    return Err(
-                        "Page thumbnails did not open beside the exact PDF at narrow size".into(),
-                    );
-                }
-                toolbar.thumbnails.layoutSubtreeIfNeeded();
-                toolbar.buttons[5].performClick(None);
-                if !toolbar.thumbnails.isHidden()
-                    || (self.view.frame().size.width - 650.).abs() > 1.
-                {
-                    return Err("Hiding thumbnails did not restore PDF width".into());
-                }
-            }
-            if self.extracted_text() != text
-                || format!("{:x}", Sha256::digest(self.original_data.to_vec())) != retained_sha
-            {
-                return Err("PDF toolbar interaction changed retained document content".into());
-            }
-            Ok(serde_json::json!({
-                "page_count": pages,
-                "original_sha256": retained_sha,
-                "appearance_cycle_preserves_bytes_text_pages_geometry": true,
-                "native_previous_next": true,
-                "independent_pdfkit_page_notification": true,
-                "page_boundaries": true,
-                "zoom_in_out_fit": true,
-                "narrow_resize": true,
-                "native_page_thumbnails_toggle": true,
-                "retained_bytes_and_text_unchanged": true,
-            }))
         }
     }
     impl Drop for PdfWindow {

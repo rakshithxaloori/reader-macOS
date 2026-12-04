@@ -33,7 +33,8 @@ fn normalized(value: &str) -> String {
 fn compact(value: &str) -> String {
     value.chars().filter(|c| !c.is_whitespace()).collect()
 }
-fn escape(value: &str) -> String {
+/// Escape text for an HTML attribute or text node.
+pub(crate) fn escape(value: &str) -> String {
     value
         .replace('&', "&amp;")
         .replace('<', "&lt;")

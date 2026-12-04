@@ -44,7 +44,6 @@ impl Appearance {
                 danger_fill: rgb(252, 239, 235),
                 danger_border: rgb(231, 202, 195),
                 warning: rgb(153, 103, 61),
-                warning_fill: rgb(252, 242, 235),
                 hover: rgb(238, 239, 232),
                 on_accent: rgb(255, 254, 251),
             },
@@ -65,7 +64,6 @@ impl Appearance {
                 danger_fill: rgb(65, 39, 34),
                 danger_border: rgb(112, 69, 60),
                 warning: rgb(220, 176, 128),
-                warning_fill: rgb(61, 47, 32),
                 hover: rgb(38, 37, 34),
                 on_accent: rgb(24, 35, 27),
             },
@@ -89,7 +87,6 @@ pub struct Palette {
     pub danger_fill: Color32,
     pub danger_border: Color32,
     pub warning: Color32,
-    pub warning_fill: Color32,
     pub hover: Color32,
     pub on_accent: Color32,
 }

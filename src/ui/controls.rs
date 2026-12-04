@@ -258,14 +258,11 @@ pub enum Status {
     Unavailable,
     PreviewUnavailable,
     Failed,
-    Paused,
     Completed,
     Draft,
     Finalized,
-    Active,
     Verified,
     Waiting,
-    Checking,
     Connecting,
     Connected,
     Disconnected,
@@ -282,14 +279,11 @@ impl Status {
             Self::Unavailable => "Copy unavailable",
             Self::PreviewUnavailable => "Preview unavailable",
             Self::Failed => "Needs attention",
-            Self::Paused => "Paused",
             Self::Completed => "Completed",
             Self::Draft => "Draft",
             Self::Finalized => "Finalized",
-            Self::Active => "Active",
             Self::Verified => "Verified",
             Self::Waiting => "Waiting",
-            Self::Checking => "Checking",
             Self::Connecting => "Connecting",
             Self::Connected => "Connected",
             Self::Disconnected => "Disconnected",
@@ -304,10 +298,8 @@ impl Status {
             Self::Partial => colors.warning,
             Self::Loading
             | Self::Queued
-            | Self::Paused
             | Self::Draft
             | Self::Waiting
-            | Self::Checking
             | Self::Connecting
             | Self::Disconnected
             | Self::Pairing
@@ -315,7 +307,6 @@ impl Status {
             Self::Complete
             | Self::Completed
             | Self::Finalized
-            | Self::Active
             | Self::Verified
             | Self::Connected => colors.green,
         }
@@ -328,16 +319,14 @@ impl Status {
             Self::Loading
             | Self::Queued
             | Self::Waiting
-            | Self::Checking
             | Self::Connecting
             | Self::Disconnecting => icons::Icon::Refresh,
             Self::Pairing => icons::Icon::Message,
             Self::Draft => icons::Icon::Newspaper,
-            Self::Paused | Self::Disconnected => icons::Icon::Square,
+            Self::Disconnected => icons::Icon::Square,
             Self::Complete
             | Self::Completed
             | Self::Finalized
-            | Self::Active
             | Self::Verified
             | Self::Connected => icons::Icon::Check,
         }

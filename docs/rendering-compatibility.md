@@ -12,18 +12,7 @@ The production renderer runs as an isolated child of the same Rust executable, w
 
 Every PDF link annotation comes from its exact native character/glyph range. Repeated labels therefore retain their own URLs. Footnotes use PDF destinations and receive per-article anchor scopes. Verification selects each printed native line at its PDF glyph coordinates and compares the complete interior character inventory. PDFKit can reorder table cells and footers at a column boundary when extracting a whole page; the native layout supplies the exact reading order for these checks. Missing or duplicated content fails the inventory, and each phrase must occur at its printed position. Article endings, cached image attachments, source links and paper geometry are checked separately. Both print views override the default hardware imageable offset, keeping artwork and link rectangles aligned with the full paper. The Canva profile rejects pages outside 24–204, odd pages, non-Letter paper and one-column interiors; it does not truncate or add filler.
 
-Run the independent native proof:
-
-```sh
-scripts/cargo-local.sh run --locked --manifest-path proofs/rendering/Cargo.toml \
-  --target-dir .local/targets/rendering -- .local/rendering-proof
-```
-
-The synthetic proof verifies an actual native footnote callback, retained external-link attribute, raster attachment, two-column table cell coordinates and exact full PDF text. `--host-proof` also exercises the embedded whole-reader adapter at wide and narrow widths, its typed native button action, continuous selection and keyboard-focus restoration. `--show` leaves its native reader and PDFKit windows open for inspection.
-
-Add `--retained` to verify your own library's cached articles and stored viewer PDFs, and `--render-job INPUT OUTPUT` to render a production job. Their output stays in ignored `.local` directories.
-
-Use `--raster-pdf INPUT OUTPUT_DIRECTORY` to render representative cover, interior, companion and final pages through native PDFKit for visual inspection. These adapter and production proofs are separate from inspection of the assembled egui app, bundle lifecycle and a physical print. Live WhatsApp pairing is outside this proof.
+`tests/magazine.rs`, `tests/design_ui.rs` and the unit tests in `src/rich_content.rs` and `src/production_renderer.rs` cover this rendering with synthetic content. `examples/make-fixture.rs` builds a disposable library and runs a full magazine production for inspection. These checks are separate from inspection of the assembled app, the bundle lifecycle and a physical print.
 
 RTF cell and row terminators explicitly retain table context after nested paragraph groups close, so adjacent cells share a row instead of stacking vertically. A native geometry regression covers this.
 
