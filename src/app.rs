@@ -576,29 +576,31 @@ impl App {
                     has_more,
                     logos,
                 } => {
+                    // The backend sends each icon once, so a superseded
+                    // list's icons are kept too; they are keyed by publication.
+                    for (url, bytes) in logos {
+                        if !self.logos.contains_key(&url)
+                            && let Ok(image) = image::load_from_memory(&bytes)
+                        {
+                            let image = image.thumbnail(72, 72).to_rgba8();
+                            self.logos.insert(
+                                url.clone(),
+                                ctx.load_texture(
+                                    url,
+                                    egui::ColorImage::from_rgba_unmultiplied(
+                                        [image.width() as usize, image.height() as usize],
+                                        image.as_raw(),
+                                    ),
+                                    egui::TextureOptions::LINEAR,
+                                ),
+                            );
+                        }
+                    }
                     if generation == self.generation {
                         self.has_more = has_more;
                         self.matching_count = total;
-                        for (url, bytes) in logos {
-                            if !self.logos.contains_key(&url)
-                                && let Ok(image) = image::load_from_memory(&bytes)
-                            {
-                                let image = image.thumbnail(72, 72).to_rgba8();
-                                self.logos.insert(
-                                    url.clone(),
-                                    ctx.load_texture(
-                                        url,
-                                        egui::ColorImage::from_rgba_unmultiplied(
-                                            [image.width() as usize, image.height() as usize],
-                                            image.as_raw(),
-                                        ),
-                                        egui::TextureOptions::LINEAR,
-                                    ),
-                                );
-                            }
-                        }
-                        self.publications = publications;
                         if offset == 0 {
+                            self.publications = publications;
                             self.rows = articles;
                         } else {
                             for a in articles {
@@ -627,20 +629,24 @@ impl App {
                             body.article.archived_at = selected.article.archived_at.clone();
                             body.article.favorited_at = selected.article.favorited_at.clone();
                         }
-                        self.reader.set_html(&body.html);
                         // A scanned PDF has no text to read; open its pages instead.
                         if body.pdf().is_some() && body.article.word_count == 0 {
                             self.pdf_mode = true;
                         }
-                        // A PDF link's original is cached as media too; it is not an image.
-                        for (id, bytes) in
-                            body.media.iter().filter(|(_, b)| !b.starts_with(b"%PDF-"))
-                        {
-                            if let Err(e) =
-                                self.reader
-                                    .cache_image(ctx, &format!("/api/media/{id}"), bytes)
+                        // The native reader lays out its own copy; decoding every
+                        // image into an unused texture stalled the main thread.
+                        if self.native_reader.is_none() {
+                            self.reader.set_html(&body.html);
+                            // A PDF link's original is cached as media too; it is not an image.
+                            for (id, bytes) in
+                                body.media.iter().filter(|(_, b)| !b.starts_with(b"%PDF-"))
                             {
-                                self.error = e;
+                                if let Err(e) =
+                                    self.reader
+                                        .cache_image(ctx, &format!("/api/media/{id}"), bytes)
+                                {
+                                    self.error = e;
+                                }
                             }
                         }
                         self.send(Command::FetchedMetadata(Box::new(body.article.clone())));

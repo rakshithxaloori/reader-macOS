@@ -522,7 +522,17 @@ impl Storage {
     /// Record the measured installed bundle size for reporting.
     pub fn set_bundle_bytes(&self, bytes: u64) -> Result<()> {
         let _guard = self.lock()?;
-        self.write_json(&self.root.join("storage-policy.json"), &bytes)
+        let path = self.root.join("storage-policy.json");
+        // Every launch measures the bundle; an unchanged size is not rewritten
+        // (a durable write is two full flushes on macOS).
+        if fs::read(&path)
+            .ok()
+            .and_then(|current| serde_json::from_slice::<u64>(&current).ok())
+            == Some(bytes)
+        {
+            return Ok(());
+        }
+        self.write_json(&path, &bytes)
     }
     fn remove_entry(&self, index: &mut Index, id: &str) -> Result<()> {
         if let Some(entry) = index.entries.remove(id) {
@@ -549,12 +559,15 @@ impl Storage {
         }
         // Atomic cache directories are named by digest; incomplete writes are
         // unindexed and can always be removed after taking the quota lock.
+        let indexed: std::collections::HashSet<_> =
+            index.entries.values().map(|e| e.path.as_str()).collect();
         for entry in fs::read_dir(self.cache())? {
-            let path = entry?.path();
-            if !index
-                .entries
-                .values()
-                .any(|e| self.cache().join(&e.path) == path)
+            let entry = entry?;
+            let path = entry.path();
+            if !entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| indexed.contains(name))
             {
                 ensure!(
                     fs::symlink_metadata(&path)?.file_type().is_dir(),
@@ -592,11 +605,13 @@ impl Storage {
         let path = self.claims().join(uuid::Uuid::new_v4().to_string());
         let mut file = private_file(&path)?;
         file.lock_exclusive()?;
+        // A claim lives only while its holder's lock does: recovery deletes any
+        // claim it can lock, so flushing one to disk (a full flush per library
+        // write on macOS) protects nothing. Readers see it under the quota lock.
         file.write_all(&serde_json::to_vec(&Claim {
             bytes,
             kind: kind.chars().take(80).collect(),
         })?)?;
-        file.sync_all()?;
         Ok(Reservation {
             storage: self.clone(),
             path,
