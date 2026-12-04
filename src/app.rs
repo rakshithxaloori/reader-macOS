@@ -1887,4 +1887,58 @@ mod tests {
         reload.flush(|_| true);
         assert!(!reload.pending());
     }
+
+    proptest::proptest! {
+        /// 0.3.1: a full database queue dropped reloads and left the list out
+        /// of date. For any interleaving of change signals and queue
+        /// refusals, a step is cleared only when the queue took it, a queued
+        /// list reload is always followed by a summary reload, and once the
+        /// queue takes everything nothing stays owed.
+        #[test]
+        fn reloads_are_owed_until_the_queue_takes_them(
+            rounds in proptest::collection::vec(
+                (proptest::array::uniform3(proptest::bool::ANY), proptest::collection::vec(proptest::bool::ANY, 3)),
+                1..20,
+            ),
+        ) {
+            let mut reload = PendingReload::default();
+            let mut list_awaiting_summary = false;
+            for ([list, summary, selected], accepts) in rounds {
+                reload.list |= list;
+                reload.summary |= summary;
+                reload.selected |= selected;
+                let before = (reload.list, reload.summary, reload.selected);
+                let mut accepts = accepts.into_iter();
+                let mut taken = Vec::new();
+                reload.flush(|step| {
+                    let accepted = accepts.next().unwrap_or(false);
+                    if accepted {
+                        taken.push(match step {
+                            ReloadStep::List => 0,
+                            ReloadStep::Summary => 1,
+                            ReloadStep::Selected => 2,
+                        });
+                    }
+                    accepted
+                });
+                // Nothing owed is dropped without being taken.
+                proptest::prop_assert!(!before.0 || reload.list || taken.contains(&0));
+                proptest::prop_assert!(!before.2 || reload.selected || taken.contains(&2));
+                if taken.contains(&0) {
+                    list_awaiting_summary = true;
+                }
+                if taken.contains(&1) {
+                    list_awaiting_summary = false;
+                }
+                // A taken list reload leaves a summary reload owed until one is taken.
+                proptest::prop_assert!(!list_awaiting_summary || reload.summary);
+                // Each step is queued at most once per flush.
+                let mut unique = taken.clone();
+                unique.dedup();
+                proptest::prop_assert_eq!(unique.len(), taken.len());
+            }
+            reload.flush(|_| true);
+            proptest::prop_assert!(!reload.pending());
+        }
+    }
 }
