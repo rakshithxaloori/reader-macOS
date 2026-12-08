@@ -358,10 +358,9 @@ pub fn up_next(c: &Connection) -> Result<Vec<(ArticleId, String)>> {
         .query_map([OWNER], |r| Ok((ArticleId(r.get(0)?), r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?)
 }
-/// One random article from the Archive or the Library, read or not, if any.
-/// Read ones count too: archiving used to mark every article read.
+/// One random unread article from the Archive or the Library, if any.
 pub fn serendipity(c: &Connection) -> Result<Option<ArticleId>> {
-    Ok(c.query_row("SELECT id FROM articles WHERE user_id=?1 AND deleted_at IS NULL AND (archived_at IS NOT NULL OR shelf='library') ORDER BY random() LIMIT 1", [OWNER], |r| r.get(0)).optional()?.map(ArticleId))
+    Ok(c.query_row("SELECT id FROM articles WHERE user_id=?1 AND deleted_at IS NULL AND read_at IS NULL AND (archived_at IS NOT NULL OR shelf='library') ORDER BY random() LIMIT 1", [OWNER], |r| r.get(0)).optional()?.map(ArticleId))
 }
 pub fn delete(c: &mut Connection, ids: &[ArticleId]) -> Result<usize> {
     let _reservation = reserve_write(c, 131_072 + ids.len() as u64 * 8192)?;

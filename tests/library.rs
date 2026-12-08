@@ -361,19 +361,16 @@ fn shelves_route_by_length_cap_up_next_and_feed_serendipity() {
     library::shelve(&mut c, &ids[1], Some(Shelf::Library), None).unwrap();
     assert_eq!(list(&c, Scope::Library), [ids[1].clone()]);
     assert!(!list(&c, Scope::Inbox).contains(&ids[1]));
-    // Serendipity picks from the Library and the Archive, read or not.
+    // Archiving keeps an article unread, and Serendipity finds it.
     assert_eq!(library::serendipity(&c).unwrap(), Some(ids[1].clone()));
-    library::update(&c, &ids[1], Some(true), None).unwrap();
-    assert_eq!(library::serendipity(&c).unwrap(), Some(ids[1].clone()));
-    library::shelve(&mut c, &ids[1], None, None).unwrap();
-    assert_eq!(library::serendipity(&c).unwrap(), None);
-    // Archiving keeps an article unread.
     library::update(&c, &ids[3], None, Some(true)).unwrap();
     let archived = library::metadata(&c, &ids[3]).unwrap();
     assert!(archived.read_at.is_none() && archived.shelf.is_none());
     assert_eq!(list(&c, Scope::Archive), [ids[3].clone()]);
-    library::update(&c, &ids[3], Some(true), None).unwrap();
+    library::update(&c, &ids[1], Some(true), None).unwrap();
     assert_eq!(library::serendipity(&c).unwrap(), Some(ids[3].clone()));
+    library::update(&c, &ids[3], Some(true), None).unwrap();
+    assert_eq!(library::serendipity(&c).unwrap(), None);
     // Up Next takes an archived article back and holds at most its limit.
     library::shelve(&mut c, &ids[3], Some(Shelf::UpNext), None).unwrap();
     assert!(

@@ -91,7 +91,7 @@ pub enum Command {
         shelf: Option<Shelf>,
         replace: Option<ArticleId>,
     },
-    /// Open one random article from the Archive or the Library, read or not.
+    /// Open one random unread article from the Archive or the Library.
     Serendipity,
     Delete(Vec<ArticleId>),
     DeleteMatching {
@@ -591,7 +591,7 @@ fn dispatch(c: &mut rusqlite::Connection, cmd: Command) -> anyhow::Result<Vec<Ev
         }
         Command::Serendipity => match library::serendipity(c)? {
             Some(id) => Event::Open(id),
-            None => Event::Notice("Nothing in the Archive or Library yet".into()),
+            None => Event::Notice("No unread articles in the Archive or Library".into()),
         },
         Command::Delete(ids) => {
             library::delete(c, &ids)?;

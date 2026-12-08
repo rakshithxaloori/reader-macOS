@@ -21,8 +21,8 @@ version for fixes. Each release is a `vX.Y.Z` tag on `main`.
     is not a to-do list, so its articles leave the Inbox.
 - Shelf buttons in the reader toolbar move the open article to any shelf, or
   take it off Up Next or the Library.
-- A Serendipity button at the bottom of the sidebar opens one random article
-  from the Archive or the Library, read or not.
+- A Serendipity button at the bottom of the sidebar opens one random unread
+  article from the Archive or the Library.
 - Exports carry each article's chosen shelf, and imports restore it.
 
 ### Changed

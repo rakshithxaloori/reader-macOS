@@ -88,7 +88,7 @@ pub fn draw(ui: &mut Ui, current: View, actions: &mut Vec<Action>) {
                     if control(
                         ui,
                         Icon::Shuffle,
-                        "Serendipity: open a random article from the Archive or Library",
+                        "Serendipity: open a random unread article from the Archive or Library",
                         false,
                         false,
                     ) {
