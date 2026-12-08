@@ -3,7 +3,7 @@ use super::icons::Icon;
 use super::*;
 use crate::{
     backend::Command,
-    domain::{Article, date_label},
+    domain::{Article, Shelf, date_label},
     reader_style::ReaderFont,
     rich_content::RichReader,
 };
@@ -76,6 +76,22 @@ pub fn draw(ui: &mut Ui, view: ReaderView<'_>, actions: &mut Vec<Action>) -> Rea
                             if controls::toolbar_button(ui, Icon::Star, if favorited { "Remove from Favorites" } else { "Add to Favorites" }, favorited).clicked() {
                                 actions.push(Action::Command(Command::Favorite { id: a.id.clone(), favorited: !favorited }));
                             }
+                            // Triage: one button per shelf. Up Next and Library
+                            // toggle off; length-routed shelves are only moved to.
+                            for shelf in Shelf::ALL.into_iter().rev() {
+                                let on = a.shelf == Some(shelf);
+                                let removable = matches!(shelf, Shelf::UpNext | Shelf::Library);
+                                let label = match (on, removable) {
+                                    (false, _) => format!("Move to {}", shelf.label()),
+                                    (true, true) => format!("Remove from {}", shelf.label()),
+                                    (true, false) => format!("In {}", shelf.label()),
+                                };
+                                if controls::toolbar_button(ui, Icon::shelf(shelf), &label, on).clicked() && (!on || removable) {
+                                    actions.push(Action::Shelve { id: a.id.clone(), shelf: (!on).then_some(shelf) });
+                                }
+                            }
+                            let (gap, _) = ui.allocate_exact_size(egui::vec2(13., 20.), egui::Sense::hover());
+                            ui.painter().line_segment([gap.center_top(), gap.center_bottom()], egui::Stroke::new(1., colors.divider));
                             let archived = a.archived_at.is_some();
                             if controls::toolbar_button(ui, Icon::Archive, if archived { "Restore to Inbox" } else { "Archive" }, archived).clicked() {
                                 actions.push(Action::Command(Command::Archive { id: a.id.clone(), archived: !archived }));

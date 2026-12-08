@@ -156,6 +156,7 @@ fn article(id: &str, title: &str) -> Article {
         read_at: None,
         archived_at: None,
         favorited_at: None,
+        shelf: None,
         deliberate: true,
         excluded: false,
         printed: 0,

@@ -18,8 +18,16 @@ enum Dialog {
     Save,
     Feed,
     Delete(Vec<ArticleId>),
-    DeleteMatching { query: Query, expected: u32 },
-    Details { title: String, message: String },
+    DeleteMatching {
+        query: Query,
+        expected: u32,
+    },
+    Details {
+        title: String,
+        message: String,
+    },
+    /// Add the article to a full Up Next by taking one of the queue off it.
+    SwapUpNext(ArticleId),
 }
 /// Where an update stands. A silent launch check stays `Idle` until it finds one.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,6 +88,8 @@ pub struct App {
     counts: Counts,
     feeds: Vec<Feed>,
     magazines: Vec<Magazine>,
+    /// The Up Next queue, for swapping an article out when it is full.
+    up_next: Vec<(ArticleId, String)>,
     selected: Option<ArticleBody>,
     reader: RichReader,
     generation: u64,
@@ -207,6 +217,7 @@ impl App {
             counts: Counts::default(),
             feeds: vec![],
             magazines: vec![],
+            up_next: vec![],
             selected: None,
             reader: RichReader::default(),
             generation: 0,
@@ -704,11 +715,14 @@ impl App {
                     counts,
                     feeds,
                     magazines,
+                    up_next,
                 } => {
                     self.counts = counts;
                     self.feeds = feeds;
                     self.magazines = magazines;
+                    self.up_next = up_next;
                 }
+                Event::Open(id) => self.open(id),
                 Event::Magazine(event) => {
                     if matches!(&event,crate::magazine::Event::Edition(e)if e.production.as_ref().is_some_and(|p|p.state==crate::magazine::ProductionState::Queued))
                         && let Some(worker) = &self.production
@@ -952,6 +966,24 @@ impl App {
                     self.apply(Action::Navigate(view), ctx);
                 }
             }
+            Action::Shelve { id, shelf } => {
+                let full = self.up_next.len() >= Shelf::UP_NEXT_LIMIT as usize
+                    && !self.up_next.iter().any(|(queued, _)| *queued == id);
+                if shelf == Some(Shelf::UpNext) && full {
+                    if let Some(view) = &self.native_reader {
+                        view.focus_controls();
+                    }
+                    self.dialog_input = Default::default();
+                    self.dialog = Some(Dialog::SwapUpNext(id));
+                    ctx.request_repaint();
+                } else {
+                    self.send(Command::Shelve {
+                        id,
+                        shelf,
+                        replace: None,
+                    });
+                }
+            }
             Action::ShowDetails { title, message } => {
                 if let Some(view) = &self.native_reader {
                     view.focus_controls();
@@ -1134,6 +1166,7 @@ impl App {
             ),
             _ => String::new(),
         };
+        let queue: Vec<String> = self.up_next.iter().map(|(_, t)| t.clone()).collect();
         let kind = match &dialog {
             Dialog::Save => ui::dialog::Kind::SaveLink,
             Dialog::Feed => ui::dialog::Kind::AddFeed,
@@ -1141,6 +1174,7 @@ impl App {
                 description: &description,
             },
             Dialog::Details { title, message } => ui::dialog::Kind::Details { title, message },
+            Dialog::SwapUpNext(_) => ui::dialog::Kind::SwapUpNext { queue: &queue },
         };
         match ui::dialog::draw(ctx, kind, &mut self.dialog_input) {
             Some(ui::dialog::Decision::Submit) => {
@@ -1166,6 +1200,18 @@ impl App {
                         self.selected = None;
                         self.body_generation += 1;
                         Command::Delete(ids)
+                    }
+                    Dialog::SwapUpNext(id) => {
+                        let Some((replace, _)) =
+                            self.dialog_input.choice.and_then(|i| self.up_next.get(i))
+                        else {
+                            return;
+                        };
+                        Command::Shelve {
+                            id,
+                            shelf: Some(Shelf::UpNext),
+                            replace: Some(replace.clone()),
+                        }
                     }
                     Dialog::Details { .. } => return,
                 };
@@ -1206,6 +1252,10 @@ impl eframe::App for App {
                 M::Inbox => Action::Navigate(View::Inbox),
                 M::Favorites => Action::Navigate(View::Favorites),
                 M::Archive => Action::Navigate(View::Archive),
+                M::UpNext => Action::Navigate(View::UpNext),
+                M::QuickHits => Action::Navigate(View::QuickHits),
+                M::DeepDives => Action::Navigate(View::DeepDives),
+                M::Library => Action::Navigate(View::Library),
                 M::Feeds => Action::Navigate(View::Feeds),
                 M::Magazines => Action::Navigate(View::Magazines),
                 M::WhatsApp => Action::Navigate(View::WhatsApp),
@@ -1424,6 +1474,13 @@ impl eframe::App for App {
                 _ => {}
             }
         }
+        // The rail spans the full height, so feedback never moves its pinned
+        // bottom buttons.
+        egui::Panel::left("navigation")
+            .exact_size(64.)
+            .resizable(false)
+            .frame(egui::Frame::NONE.fill(colors.sidebar))
+            .show(ui, |ui| ui::rail::draw(ui, self.view, &mut actions));
         if !self.error.is_empty() || !self.notice.is_empty() {
             // Reserve real layout space so native reader children never cover
             // feedback, and feedback never hides the article or takes focus.
@@ -1495,11 +1552,6 @@ impl eframe::App for App {
                     }
                 });
         }
-        egui::Panel::left("navigation")
-            .exact_size(64.)
-            .resizable(false)
-            .frame(egui::Frame::NONE.fill(colors.sidebar))
-            .show(ui, |ui| ui::rail::draw(ui, self.view, &mut actions));
         if let Some(scope) = self.view.scope() {
             let width = if ui.available_width() + 64. < 1100. {
                 300.

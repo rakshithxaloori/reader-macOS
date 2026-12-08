@@ -5,6 +5,32 @@ All notable changes to Reader (formerly Read Later and Reading List) are recorde
 a library conversion, a minor version for features and redesigns, and a patch
 version for fixes. Each release is a `vX.Y.Z` tag on `main`.
 
+## [0.3.11] - 2026-12-08
+
+### Added
+- Triage shelves beside Inbox, Favorites and Archive, sorted by effort and
+  intent rather than time:
+  - **Up Next** is the active reading queue, capped at 7 articles. Adding to
+    a full queue asks which article to take off; reading or archiving an
+    article frees its place.
+  - **Quick Hits** and **Deep Dives** fill themselves by length: articles over
+    2,500 words and PDFs of 5 or more pages are Deep Dives, shorter ones Quick
+    Hits. Choosing a shelf by hand overrides the length. Both list unread
+    articles only.
+  - **Library** holds reference articles to search when a topic comes up. It
+    is not a to-do list, so its articles leave the Inbox.
+- Shelf buttons in the reader toolbar move the open article to any shelf, or
+  take it off Up Next or the Library.
+- A Serendipity button at the bottom of the sidebar opens one random unread
+  article from the Archive or the Library.
+- Exports carry each article's chosen shelf, and imports restore it.
+
+### Changed
+- Archiving no longer marks an article read. The Archive lists read and unread
+  articles together, with a dot on the unread ones.
+- Article rows show the publication date under every sort. An item with no
+  publication date shows its saved date as "Saved <date>".
+
 ## [0.3.10] - 2026-12-04
 
 ### Changed

@@ -854,6 +854,7 @@ fn persist_article(
             None
         }
     };
+    record_pdf_pages(&tx, job, copy)?;
     // Immutable edition image references survive refresh and deletion.
     tx.execute("DELETE FROM article_media AS media WHERE user_id=?1 AND article_id=?2 AND NOT EXISTS(SELECT 1 FROM articles a WHERE a.user_id=?1 AND a.id=?2 AND (instr(a.html,media.id)>0 OR instr(COALESCE(a.logo_url,''),media.id)>0)) AND NOT EXISTS(SELECT 1 FROM magazine_articles s WHERE s.user_id=?1 AND instr(s.html,media.id)>0)",params![OWNER,job.target_id])?;
     tx.commit()?;
@@ -871,8 +872,23 @@ fn persist_metadata(
     // Background link intake discards the publisher body and all media. A failed
     // or weaker refresh preserves existing useful metadata and reading state.
     tx.execute("UPDATE articles SET title=CASE WHEN ?3='' OR word_count>?6 THEN title ELSE ?3 END,author=COALESCE(author,?4),site=CASE WHEN ?5='' OR word_count>?6 THEN site ELSE ?5 END,excerpt=CASE WHEN word_count<=?6 OR excerpt='' THEN ?7 ELSE excerpt END,word_count=max(word_count,?6),status=CASE WHEN status='saved' OR (status='partial' AND ?8='failed') THEN status ELSE ?8 END,error=CASE WHEN status='saved' THEN error ELSE ?9 END,published_at=COALESCE(published_at,?10),html='',logo_url=NULL WHERE user_id=?1 AND id=?2 AND deleted_at IS NULL",params![OWNER,job.target_id,copy.title.chars().take(1000).collect::<String>(),copy.author.as_ref().map(|a| a.chars().take(500).collect::<String>()),copy.site.chars().take(500).collect::<String>(),copy.word_count,copy.excerpt.chars().take(260).collect::<String>(),copy.status.as_str(),copy.error.as_ref().map(|e| e.chars().take(2000).collect::<String>()),copy.published_at])?;
+    record_pdf_pages(&tx, job, copy)?;
     tx.commit()?;
     Ok(copy.error.clone())
+}
+/// A PDF's page count routes it by length alongside its word count.
+fn record_pdf_pages(
+    tx: &rusqlite::Transaction<'_>,
+    job: &Job,
+    copy: &extraction::Extraction,
+) -> Result<()> {
+    if copy.pdf_pages > 0 {
+        tx.execute(
+            "UPDATE articles SET pdf_pages=?3 WHERE user_id=?1 AND id=?2",
+            params![OWNER, job.target_id, copy.pdf_pages],
+        )?;
+    }
+    Ok(())
 }
 
 pub async fn run_one(

@@ -27,6 +27,64 @@ pub enum Scope {
     Inbox,
     Favorites,
     Archive,
+    UpNext,
+    QuickHits,
+    DeepDives,
+    Library,
+}
+impl Scope {
+    /// Lists that show every article whatever its read state.
+    pub fn ignores_read(self) -> bool {
+        matches!(
+            self,
+            Self::Favorites | Self::Archive | Self::UpNext | Self::Library
+        )
+    }
+    /// Only the Inbox has the Unread / Read switch. Quick Hits and Deep
+    /// Dives are to-read lists: they show unread articles only.
+    pub fn has_read_switch(self) -> bool {
+        self == Self::Inbox
+    }
+}
+/// Where an unarchived article waits, by effort and intent. Articles with no
+/// chosen shelf are routed by length (`library::ROUTE`): Deep Dives past 2,500
+/// words or from 5 PDF pages, Quick Hits otherwise.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Shelf {
+    UpNext,
+    QuickHits,
+    DeepDives,
+    Library,
+}
+impl Shelf {
+    pub const ALL: [Self; 4] = [
+        Self::UpNext,
+        Self::QuickHits,
+        Self::DeepDives,
+        Self::Library,
+    ];
+    /// Up Next is a short active queue: adding to a full one means finishing
+    /// or removing an article first.
+    pub const UP_NEXT_LIMIT: u32 = 7;
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::UpNext => "next",
+            Self::QuickHits => "quick",
+            Self::DeepDives => "deep",
+            Self::Library => "library",
+        }
+    }
+    pub fn parse(v: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.as_str() == v)
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::UpNext => "Up Next",
+            Self::QuickHits => "Quick Hits",
+            Self::DeepDives => "Deep Dives",
+            Self::Library => "Library",
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ReadFilter {
@@ -98,10 +156,10 @@ impl Query {
     pub fn for_scope(scope: Scope) -> Self {
         Self {
             scope,
-            read: if scope == Scope::Inbox {
-                ReadFilter::Unread
-            } else {
+            read: if scope.ignores_read() {
                 ReadFilter::Read
+            } else {
+                ReadFilter::Unread
             },
             origin: Origin::All,
             sort: Sort::Saved,
@@ -174,6 +232,10 @@ pub struct Article {
     pub archived_at: Option<String>,
     #[serde(default)]
     pub favorited_at: Option<String>,
+    /// The shelf it sits on: chosen, or routed by length. None when archived
+    /// outside the Library, or when its length is still unknown.
+    #[serde(default)]
+    pub shelf: Option<Shelf>,
     pub deliberate: bool,
     pub excluded: bool,
     pub printed: u32,

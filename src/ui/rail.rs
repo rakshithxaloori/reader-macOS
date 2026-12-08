@@ -62,44 +62,72 @@ pub fn draw(ui: &mut Ui, current: View, actions: &mut Vec<Action>) {
                     actions.push(Action::SaveDialog);
                 }
                 ui.add_space(20.);
-                for (view, symbol) in [
-                    (View::Inbox, Icon::Inbox),
-                    (View::Favorites, Icon::Star),
-                    (View::Archive, Icon::Archive),
-                    (View::Feeds, Icon::Rss),
-                    (View::Magazines, Icon::Newspaper),
-                    (View::WhatsApp, Icon::Message),
-                    (View::ImportExport, Icon::Download),
-                ] {
-                    if view == View::Feeds {
-                        ui.add_space(16.);
-                        ui.separator();
-                        ui.add_space(16.);
+                // Eleven destinations outgrow short windows. Serendipity and the
+                // theme switch are laid out first, from the bottom, so the
+                // destinations scroll in whatever height is left between.
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.;
+                    let dark = ui.visuals().dark_mode;
+                    if control(
+                        ui,
+                        if dark { Icon::Sun } else { Icon::Moon },
+                        if dark {
+                            "Switch to light theme"
+                        } else {
+                            "Switch to dark theme"
+                        },
+                        false,
+                        false,
+                    ) {
+                        actions.push(Action::Appearance(if dark {
+                            crate::theme::Appearance::Light
+                        } else {
+                            crate::theme::Appearance::Dark
+                        }));
                     }
-                    if control(ui, symbol, view.label(), view == current, false) {
-                        actions.push(Action::Navigate(view));
+                    if control(
+                        ui,
+                        Icon::Shuffle,
+                        "Serendipity: open a random unread article from the Archive or Library",
+                        false,
+                        false,
+                    ) {
+                        actions.push(Action::Command(Command::Serendipity));
                     }
-                    ui.add_space(4.);
-                }
-                ui.allocate_space(vec2(0., (ui.available_height() - 48.).max(0.)));
-                let dark = ui.visuals().dark_mode;
-                if control(
-                    ui,
-                    if dark { Icon::Sun } else { Icon::Moon },
-                    if dark {
-                        "Switch to light theme"
-                    } else {
-                        "Switch to dark theme"
-                    },
-                    false,
-                    false,
-                ) {
-                    actions.push(Action::Appearance(if dark {
-                        crate::theme::Appearance::Light
-                    } else {
-                        crate::theme::Appearance::Dark
-                    }));
-                }
+                    ui.add_space(8.);
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.;
+                        egui::ScrollArea::vertical()
+                            .scroll_bar_visibility(
+                                egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                            )
+                            .show(ui, |ui| {
+                                for (view, symbol) in [
+                                    (View::Inbox, Icon::Inbox),
+                                    (View::UpNext, Icon::shelf(Shelf::UpNext)),
+                                    (View::QuickHits, Icon::shelf(Shelf::QuickHits)),
+                                    (View::DeepDives, Icon::shelf(Shelf::DeepDives)),
+                                    (View::Library, Icon::shelf(Shelf::Library)),
+                                    (View::Favorites, Icon::Star),
+                                    (View::Archive, Icon::Archive),
+                                    (View::Feeds, Icon::Rss),
+                                    (View::Magazines, Icon::Newspaper),
+                                    (View::WhatsApp, Icon::Message),
+                                    (View::ImportExport, Icon::Download),
+                                ] {
+                                    if view == View::Feeds {
+                                        ui.add_space(16.);
+                                        ui.separator();
+                                        ui.add_space(16.);
+                                    }
+                                    if control(ui, symbol, view.label(), view == current, false) {
+                                        actions.push(Action::Navigate(view));
+                                    }
+                                    ui.add_space(4.);
+                                }
+                            });
+                    });
+                });
             });
         });
 }

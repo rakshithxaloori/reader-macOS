@@ -27,6 +27,28 @@ pub struct Settings {
     /// Unix seconds of the last completed launch check.
     pub last_update_check: i64,
     pub skipped_update: Option<String>,
+    pub up_next: ShelfList,
+    pub quick_hits: ShelfList,
+    pub deep_dives: ShelfList,
+    pub library: ShelfList,
+}
+/// The persisted list preferences of one triage shelf.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ShelfList {
+    pub query: Query,
+    pub scroll: f32,
+    pub loaded: u32,
+    pub grouped: bool,
+}
+impl ShelfList {
+    fn new(scope: Scope) -> Self {
+        Self {
+            query: Query::for_scope(scope),
+            scroll: 0.,
+            loaded: 60,
+            grouped: false,
+        }
+    }
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -51,6 +73,10 @@ impl Default for Settings {
             check_for_updates_on_launch: true,
             last_update_check: 0,
             skipped_update: None,
+            up_next: ShelfList::new(Scope::UpNext),
+            quick_hits: ShelfList::new(Scope::QuickHits),
+            deep_dives: ShelfList::new(Scope::DeepDives),
+            library: ShelfList::new(Scope::Library),
         }
     }
 }
@@ -68,6 +94,10 @@ impl Settings {
             Scope::Inbox => &self.inbox,
             Scope::Favorites => &self.favorites,
             Scope::Archive => &self.archive,
+            Scope::UpNext => &self.up_next.query,
+            Scope::QuickHits => &self.quick_hits.query,
+            Scope::DeepDives => &self.deep_dives.query,
+            Scope::Library => &self.library.query,
         }
     }
     pub fn list(&mut self, scope: Scope) -> List<'_> {
@@ -90,6 +120,20 @@ impl Settings {
                 &mut self.archive_loaded,
                 &mut self.archive_grouped,
             ),
+            Scope::UpNext | Scope::QuickHits | Scope::DeepDives | Scope::Library => {
+                let shelf = match scope {
+                    Scope::UpNext => &mut self.up_next,
+                    Scope::QuickHits => &mut self.quick_hits,
+                    Scope::DeepDives => &mut self.deep_dives,
+                    _ => &mut self.library,
+                };
+                (
+                    &mut shelf.query,
+                    &mut shelf.scroll,
+                    &mut shelf.loaded,
+                    &mut shelf.grouped,
+                )
+            }
         };
         List {
             query,
@@ -122,6 +166,14 @@ impl Settings {
                 s.inbox_loaded = s.inbox_loaded.clamp(60, 1_000_000);
                 s.favorites_loaded = s.favorites_loaded.clamp(60, 1_000_000);
                 s.archive_loaded = s.archive_loaded.clamp(60, 1_000_000);
+                for shelf in [
+                    &mut s.up_next,
+                    &mut s.quick_hits,
+                    &mut s.deep_dives,
+                    &mut s.library,
+                ] {
+                    shelf.loaded = shelf.loaded.clamp(60, 1_000_000);
+                }
                 s
             })
             .unwrap_or_default()

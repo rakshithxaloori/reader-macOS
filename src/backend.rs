@@ -84,6 +84,15 @@ pub enum Command {
         id: ArticleId,
         favorited: bool,
     },
+    /// Put an article on a shelf (None: route it by length), optionally
+    /// swapping `replace` out of a full Up Next.
+    Shelve {
+        id: ArticleId,
+        shelf: Option<Shelf>,
+        replace: Option<ArticleId>,
+    },
+    /// Open one random unread article from the Archive or the Library.
+    Serendipity,
     Delete(Vec<ArticleId>),
     DeleteMatching {
         query: Query,
@@ -167,7 +176,9 @@ pub enum Event {
         counts: Counts,
         feeds: Vec<Feed>,
         magazines: Vec<Magazine>,
+        up_next: Vec<(ArticleId, String)>,
     },
+    Open(ArticleId),
     Pdf {
         id: MagazineId,
         title: String,
@@ -556,6 +567,7 @@ fn dispatch(c: &mut rusqlite::Connection, cmd: Command) -> anyhow::Result<Vec<Ev
             counts: library::counts(c)?,
             feeds: library::feeds(c)?,
             magazines: library::magazines(c)?,
+            up_next: library::up_next(c)?,
         },
         Command::Save(url) => {
             library::save(c, &url, ArrivalKind::Web, &url, "Saved link", None, None)?;
@@ -573,6 +585,14 @@ fn dispatch(c: &mut rusqlite::Connection, cmd: Command) -> anyhow::Result<Vec<Ev
             library::favorite(c, &id, favorited)?;
             Event::Changed
         }
+        Command::Shelve { id, shelf, replace } => {
+            library::shelve(c, &id, shelf, replace.as_ref())?;
+            Event::Changed
+        }
+        Command::Serendipity => match library::serendipity(c)? {
+            Some(id) => Event::Open(id),
+            None => Event::Notice("No unread articles in the Archive or Library".into()),
+        },
         Command::Delete(ids) => {
             library::delete(c, &ids)?;
             Event::Changed

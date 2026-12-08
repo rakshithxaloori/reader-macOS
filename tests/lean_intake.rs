@@ -326,7 +326,7 @@ fn archive_fences_racing_cache_publication_and_preserves_metadata() {
     assert!(storage.cache_get(&id.0).unwrap().is_none());
     assert!(!storage.cache_put(&id.0, epoch, false, copy).unwrap());
     assert_eq!(library::metadata(&c, &id).unwrap().title, "Title");
-    assert!(library::metadata(&c, &id).unwrap().read_at.is_some());
+    assert!(library::metadata(&c, &id).unwrap().read_at.is_none());
 }
 
 #[test]

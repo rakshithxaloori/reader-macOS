@@ -10,7 +10,7 @@ the repo.
 | Invariant | Checked by |
 | --- | --- |
 | `normalize_url` is idempotent, drops fragments and accepts its own output, so one URL is one article | 300,000 adversarial URLs |
-| Library state matches a model across random save/read/archive/favorite/delete/re-save; counts and list queries agree; deleted articles keep no job; RSS never resurrects | model-based test |
+| Library state matches a model across random save/read/archive/favorite/shelve/delete/re-save; counts and list queries agree; deleted articles keep no job; RSS never resurrects | model-based test |
 | Every entry a sliding RSS window ever shows arrives once; deleted entries stay deleted | model-based test |
 | Only a prolog DOCTYPE counts as a DTD; quoted `<!DOCTYPE` in content is text | unit cases + replay test |
 | Only the owner's "save <url>" / "<url> save" note to self, after activation, saves; keys are device-stable and unambiguous; `bare_jid` is idempotent | property tests |

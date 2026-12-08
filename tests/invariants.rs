@@ -308,12 +308,15 @@ struct Model {
     archived: bool,
     favorite: bool,
     deleted: bool,
+    shelf: Option<&'static str>,
 }
 
 /// Random operation sequences against a tiny model of an article's state.
 /// Invariants: one row per normalized URL; counts partition the library;
-/// deleted articles are invisible and have no article job; archiving marks
-/// read (marking an archived article unread is allowed); a deliberate re-save of a deleted article restores it as new unread;
+/// deleted articles are invisible and have no article job; archiving keeps
+/// read state; reading or archiving takes an article off Up Next; the to-read
+/// shelves unarchive; the Library leaves the Inbox; a deliberate re-save of a
+/// deleted article restores it as new unread and unshelved;
 /// RSS never resurrects a deleted article.
 #[test]
 fn library_state_machine_matches_model() {
@@ -363,9 +366,10 @@ fn library_state_machine_matches_model() {
                         }
                         if let Some(a) = archived {
                             m.archived = a;
-                            if a {
-                                m.read = true;
-                            }
+                        }
+                        if (read == Some(true) || archived == Some(true)) && m.shelf == Some("next")
+                        {
+                            m.shelf = None;
                         }
                     }
                 }
@@ -378,6 +382,27 @@ fn library_state_machine_matches_model() {
                         } else {
                             result.unwrap();
                             m.favorite = f;
+                        }
+                    }
+                }
+                6 => {
+                    if let Some((id, m)) = model.get_mut(&canon) {
+                        let shelf = [
+                            None,
+                            Some(Shelf::UpNext),
+                            Some(Shelf::QuickHits),
+                            Some(Shelf::DeepDives),
+                            Some(Shelf::Library),
+                        ][rng.below(5)];
+                        let result = library::shelve(&mut c, id, shelf, None);
+                        if m.deleted {
+                            assert!(result.is_err());
+                        } else {
+                            result.unwrap();
+                            m.shelf = shelf.map(Shelf::as_str);
+                            if shelf.is_some_and(|s| s != Shelf::Library) {
+                                m.archived = false;
+                            }
                         }
                     }
                 }
@@ -396,19 +421,35 @@ fn library_state_machine_matches_model() {
                 .unwrap();
             assert_eq!(rows as usize, model.len());
             for (url, (id, m)) in &model {
-                let (db_url, read, archived, fav, deleted): (String, bool, bool, bool, bool) = c
+                let (db_url, read, archived, fav, deleted, shelf): (
+                    String,
+                    bool,
+                    bool,
+                    bool,
+                    bool,
+                    Option<String>,
+                ) = c
                     .query_row(
-                        "SELECT url,read_at IS NOT NULL,archived_at IS NOT NULL,favorited_at IS NOT NULL,deleted_at IS NOT NULL FROM articles WHERE id=?1",
+                        "SELECT url,read_at IS NOT NULL,archived_at IS NOT NULL,favorited_at IS NOT NULL,deleted_at IS NOT NULL,shelf FROM articles WHERE id=?1",
                         [&id.0],
-                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                        |r| {
+                            Ok((
+                                r.get(0)?,
+                                r.get(1)?,
+                                r.get(2)?,
+                                r.get(3)?,
+                                r.get(4)?,
+                                r.get(5)?,
+                            ))
+                        },
                     )
                     .unwrap();
                 assert_eq!(&db_url, url);
                 assert_eq!(deleted, m.deleted, "seed {seed} {url}");
                 if !m.deleted {
                     assert_eq!(
-                        (read, archived, fav),
-                        (m.read, m.archived, m.favorite),
+                        (read, archived, fav, shelf.as_deref()),
+                        (m.read, m.archived, m.favorite, m.shelf),
                         "seed {seed} {url}"
                     );
                 } else {
@@ -434,13 +475,23 @@ fn library_state_machine_matches_model() {
                 counts.unread as usize,
                 live.iter().filter(|(_, m)| !m.archived && !m.read).count()
             );
-            // The list queries agree with the counts.
-            let mut inbox = Query::for_scope(Scope::Inbox);
-            assert_eq!(library::matching_count(&c, &inbox).unwrap(), counts.unread);
-            inbox.read = ReadFilter::Read;
+            // The Inbox lists agree with the model; the Library leaves the Inbox.
+            let inbox = |read: bool| {
+                live.iter()
+                    .filter(|(_, m)| !m.archived && m.read == read && m.shelf != Some("library"))
+                    .count() as u32
+            };
+            let mut q = Query::for_scope(Scope::Inbox);
+            assert_eq!(library::matching_count(&c, &q).unwrap(), inbox(false));
+            q.read = ReadFilter::Read;
+            assert_eq!(library::matching_count(&c, &q).unwrap(), inbox(true));
+            let library_count = live
+                .iter()
+                .filter(|(_, m)| m.shelf == Some("library"))
+                .count() as u32;
             assert_eq!(
-                library::matching_count(&c, &inbox).unwrap(),
-                counts.inbox - counts.unread
+                library::matching_count(&c, &Query::for_scope(Scope::Library)).unwrap(),
+                library_count
             );
         }
     }
