@@ -35,7 +35,10 @@ fn duplicate_arrivals_preserve_read_archive_and_tombstone() {
     assert_eq!(a, b);
     assert!(!new);
     let body = library::body(&c, &a).unwrap();
-    assert!(body.article.read_at.is_some() && body.article.archived_at.is_some());
+    // Archiving keeps the read state.
+    assert!(body.article.read_at.is_none() && body.article.archived_at.is_some());
+    library::update(&c, &a, Some(true), None).unwrap();
+    assert!(library::body(&c, &a).unwrap().article.read_at.is_some());
     library::update(&c, &a, Some(false), None).unwrap();
     library::update(&c, &a, None, Some(false)).unwrap();
     assert!(library::body(&c, &a).unwrap().article.read_at.is_none());
@@ -298,4 +301,121 @@ fn favorites_migration_upgrades_existing_library_once() {
             .len(),
         1
     );
+}
+#[test]
+fn shelves_route_by_length_cap_up_next_and_feed_serendipity() {
+    let mut c = db();
+    let mut ids = Vec::new();
+    for (i, (words, pages)) in [
+        (0, None),
+        (900, None),
+        (2_501, None),
+        (300, Some(5)),
+        (300, Some(4)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (id, _) = library::save(
+            &mut c,
+            &format!("https://example.com/{i}"),
+            ArrivalKind::Web,
+            &format!("s{i}"),
+            "Saved",
+            None,
+            None,
+        )
+        .unwrap();
+        c.execute(
+            "UPDATE articles SET word_count=?2,pdf_pages=?3 WHERE id=?1",
+            params![id.0, words, pages],
+        )
+        .unwrap();
+        ids.push(id);
+    }
+    let shelf = |c: &rusqlite::Connection, i: usize| library::metadata(c, &ids[i]).unwrap().shelf;
+    let list = |c: &rusqlite::Connection, scope: Scope| -> Vec<ArticleId> {
+        library::articles(c, &Query::for_scope(scope), 0)
+            .unwrap()
+            .into_iter()
+            .map(|a| a.id)
+            .collect()
+    };
+    // Unknown length waits in the Inbox only; long reads and 5+ page PDFs go deep.
+    assert_eq!(
+        (0..5).map(|i| shelf(&c, i)).collect::<Vec<_>>(),
+        [
+            None,
+            Some(Shelf::QuickHits),
+            Some(Shelf::DeepDives),
+            Some(Shelf::DeepDives),
+            Some(Shelf::QuickHits)
+        ]
+    );
+    assert_eq!(list(&c, Scope::QuickHits).len(), 2);
+    assert_eq!(list(&c, Scope::DeepDives).len(), 2);
+    assert_eq!(list(&c, Scope::Inbox).len(), 5);
+    // A chosen shelf overrides length; the Library leaves the Inbox.
+    library::shelve(&mut c, &ids[2], Some(Shelf::QuickHits), None).unwrap();
+    assert_eq!(shelf(&c, 2), Some(Shelf::QuickHits));
+    library::shelve(&mut c, &ids[1], Some(Shelf::Library), None).unwrap();
+    assert_eq!(list(&c, Scope::Library), [ids[1].clone()]);
+    assert!(!list(&c, Scope::Inbox).contains(&ids[1]));
+    // Archiving keeps an article unread, and Serendipity finds it.
+    assert_eq!(library::serendipity(&c).unwrap(), Some(ids[1].clone()));
+    library::update(&c, &ids[3], None, Some(true)).unwrap();
+    let archived = library::metadata(&c, &ids[3]).unwrap();
+    assert!(archived.read_at.is_none() && archived.shelf.is_none());
+    assert_eq!(list(&c, Scope::Archive), [ids[3].clone()]);
+    library::update(&c, &ids[1], Some(true), None).unwrap();
+    assert_eq!(library::serendipity(&c).unwrap(), Some(ids[3].clone()));
+    library::update(&c, &ids[3], Some(true), None).unwrap();
+    assert_eq!(library::serendipity(&c).unwrap(), None);
+    // Up Next takes an archived article back and holds at most its limit.
+    library::shelve(&mut c, &ids[3], Some(Shelf::UpNext), None).unwrap();
+    assert!(
+        library::metadata(&c, &ids[3])
+            .unwrap()
+            .archived_at
+            .is_none()
+    );
+    let mut queued = vec![ids[3].clone()];
+    for i in 0..Shelf::UP_NEXT_LIMIT as usize - 1 {
+        let (id, _) = library::save(
+            &mut c,
+            &format!("https://example.com/next/{i}"),
+            ArrivalKind::Web,
+            &format!("n{i}"),
+            "Saved",
+            None,
+            None,
+        )
+        .unwrap();
+        library::shelve(&mut c, &id, Some(Shelf::UpNext), None).unwrap();
+        queued.push(id);
+    }
+    assert_eq!(
+        library::up_next(&c).unwrap().len(),
+        Shelf::UP_NEXT_LIMIT as usize
+    );
+    assert!(library::shelve(&mut c, &ids[0], Some(Shelf::UpNext), None).is_err());
+    // Re-shelving a queued article is not an addition.
+    library::shelve(&mut c, &queued[1], Some(Shelf::UpNext), None).unwrap();
+    library::shelve(&mut c, &ids[0], Some(Shelf::UpNext), Some(&queued[1])).unwrap();
+    let up_next: Vec<ArticleId> = library::up_next(&c)
+        .unwrap()
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert!(up_next.contains(&ids[0]) && !up_next.contains(&queued[1]));
+    // Finishing frees a place: reading or archiving takes it off Up Next.
+    library::update(&c, &queued[2], Some(true), None).unwrap();
+    library::update(&c, &queued[3], None, Some(true)).unwrap();
+    assert_eq!(
+        list(&c, Scope::UpNext).len(),
+        Shelf::UP_NEXT_LIMIT as usize - 2
+    );
+    library::shelve(&mut c, &ids[4], Some(Shelf::UpNext), None).unwrap();
+    library::shelve(&mut c, &ids[4], None, None).unwrap();
+    assert_eq!(shelf(&c, 4), Some(Shelf::QuickHits));
 }

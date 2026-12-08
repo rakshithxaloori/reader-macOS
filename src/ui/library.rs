@@ -3,7 +3,7 @@ use super::icons::Icon;
 use super::*;
 use crate::{
     backend::Command,
-    domain::{Article, Origin, Query, ReadFilter, Sort, date_label},
+    domain::{Article, Origin, Query, ReadFilter, Shelf, Sort, date_label},
 };
 use egui::{Align2, FontId, RichText, Sense, Ui, vec2};
 pub struct State<'a> {
@@ -42,10 +42,15 @@ pub fn draw(ui: &mut Ui, state: State<'_>, actions: &mut Vec<Action>) -> f32 {
                         .font(FontId::new(24., egui::FontFamily::Name("Georgia".into())))
                         .color(colors.ink),
                 );
+                let up_next = state.view == View::UpNext;
                 ui.label(
-                    RichText::new(state.total.to_string())
-                        .size(12.)
-                        .color(colors.muted),
+                    RichText::new(if up_next {
+                        format!("{} of {}", state.total, Shelf::UP_NEXT_LIMIT)
+                    } else {
+                        state.total.to_string()
+                    })
+                    .size(12.)
+                    .color(colors.muted),
                 )
                 .on_hover_text(format!(
                     "{} {}",
@@ -58,6 +63,16 @@ pub fn draw(ui: &mut Ui, state: State<'_>, actions: &mut Vec<Action>) -> f32 {
                 ));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let more = controls::icon_button(ui, Icon::More, "Library actions", false);
+                    if controls::icon_button(
+                        ui,
+                        Icon::Shuffle,
+                        "Serendipity: open a random unread article from the Archive or Library",
+                        false,
+                    )
+                    .clicked()
+                    {
+                        actions.push(Action::Command(Command::Serendipity));
+                    }
                     egui::Popup::menu(&more)
                         .align(egui::emath::RectAlign::BOTTOM_END)
                         .align_alternatives(&[])
@@ -115,9 +130,9 @@ pub fn draw(ui: &mut Ui, state: State<'_>, actions: &mut Vec<Action>) -> f32 {
                             }
                         });
                     let unread = q.read == ReadFilter::Unread;
-                    // Feeds and Favorites list every article regardless of read state.
+                    // Feeds and some scopes list every article regardless of read state.
                     if q.feed.is_empty()
-                        && q.scope != crate::domain::Scope::Favorites
+                        && !q.scope.ignores_read()
                         && let Some(choice) =
                             controls::segmented(ui, &["Unread", "Read"], usize::from(!unread))
                     {
@@ -661,9 +676,10 @@ pub fn draw(ui: &mut Ui, state: State<'_>, actions: &mut Vec<Action>) -> f32 {
                         colors.green,
                     );
                 }
-                // Fade only read Inbox text. Icons, selection and hit targets stay unchanged.
+                // Fade read text in lists filtered by read state. Icons, selection
+                // and hit targets stay unchanged.
                 let mut text_painter = painter.clone();
-                if state.view == View::Inbox && article.read_at.is_some() {
+                if !state.query.scope.ignores_read() && article.read_at.is_some() {
                     text_painter.set_opacity(0.72);
                 }
                 let x = rect.left() + 62.;
@@ -737,7 +753,7 @@ pub fn draw(ui: &mut Ui, state: State<'_>, actions: &mut Vec<Action>) -> f32 {
                 );
                 // Unread marker in views that mix read states: the conventional
                 // left-margin dot, level with the title.
-                if state.view != View::Inbox && article.read_at.is_none() {
+                if state.query.scope.ignores_read() && article.read_at.is_none() {
                     painter.circle_filled(
                         egui::pos2(rect.left() + 8., rect.top() + 18.),
                         3.,
@@ -775,7 +791,7 @@ pub fn draw(ui: &mut Ui, state: State<'_>, actions: &mut Vec<Action>) -> f32 {
                     || !state.query.publication.is_empty()
                     || state.query.origin != Origin::All;
                 let unread = state.query.read == ReadFilter::Unread;
-                let favorites = state.view == View::Favorites;
+                let all_states = state.query.scope.ignores_read();
                 let (title, description) = if empty_library {
                     (
                         "Your reading list starts here",
@@ -786,11 +802,8 @@ pub fn draw(ui: &mut Ui, state: State<'_>, actions: &mut Vec<Action>) -> f32 {
                         "No matching articles",
                         "Try a different search or clear your filters.",
                     )
-                } else if favorites {
-                    (
-                        "No favorites yet",
-                        "Star an article in the reader to keep it here.",
-                    )
+                } else if let Some(empty) = shelf_empty(state.view, unread) {
+                    empty
                 } else if unread {
                     (
                         "You're all caught up",
@@ -807,6 +820,10 @@ pub fn draw(ui: &mut Ui, state: State<'_>, actions: &mut Vec<Action>) -> f32 {
                     match state.view {
                         View::Archive => Icon::Archive,
                         View::Favorites => Icon::Star,
+                        View::UpNext => Icon::shelf(Shelf::UpNext),
+                        View::QuickHits => Icon::shelf(Shelf::QuickHits),
+                        View::DeepDives => Icon::shelf(Shelf::DeepDives),
+                        View::Library => Icon::shelf(Shelf::Library),
                         _ => Icon::Inbox,
                     },
                     title,
@@ -825,7 +842,7 @@ pub fn draw(ui: &mut Ui, state: State<'_>, actions: &mut Vec<Action>) -> f32 {
                             query.origin = Origin::All;
                             actions.push(Action::Query(query));
                         }
-                    } else if !favorites
+                    } else if !all_states
                         && controls::action(
                             ui,
                             if unread {
@@ -849,4 +866,36 @@ pub fn draw(ui: &mut Ui, state: State<'_>, actions: &mut Vec<Action>) -> f32 {
             }
         });
     scroll.state.offset.y
+}
+
+/// What an empty view says when nothing filters it. Scopes that list every
+/// read state always have one; Quick Hits and Deep Dives only when unread.
+fn shelf_empty(view: View, unread: bool) -> Option<(&'static str, &'static str)> {
+    Some(match view {
+        View::Favorites => (
+            "No favorites yet",
+            "Star an article in the reader to keep it here.",
+        ),
+        View::Archive => (
+            "Nothing archived yet",
+            "Archived articles keep their read state and wait here.",
+        ),
+        View::UpNext => (
+            "Up Next is empty",
+            "Choose up to 7 articles to read next from the shelf menu in the reader.",
+        ),
+        View::Library => (
+            "Your Library is empty",
+            "Keep reference articles here to search when a topic comes up. Nothing here is a to-do.",
+        ),
+        View::QuickHits if unread => (
+            "No quick hits waiting",
+            "Articles up to 2,500 words land here when they are saved.",
+        ),
+        View::DeepDives if unread => (
+            "No deep dives waiting",
+            "Articles over 2,500 words and PDFs of 5 or more pages land here.",
+        ),
+        _ => return None,
+    })
 }

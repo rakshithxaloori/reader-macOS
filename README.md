@@ -27,6 +27,10 @@ share sheet, no account.
 
 - **Inbox and Archive.** Search, filter by publication or by where an article
   came from, sort by date, author, title, or reading time.
+- **Triage shelves.** Up Next (a short queue of at most 7), Quick Hits and Deep
+  Dives (filled by length: over 2,500 words or 5+ PDF pages is a Deep Dive),
+  and a Library for reference that leaves the Inbox. A Serendipity button opens
+  a random unread article from the Archive or Library.
 - **Feeds.** Subscribe to RSS and Atom, pause, sync, and unsubscribe. Feeds are
   checked every 15 minutes while the app is open.
 - **WhatsApp saving.** Pair once with a QR code. Only messages you send to your

@@ -45,7 +45,7 @@ fn durable_batches_replay_preserve_state_and_subscription_pause() {
     imports::start(&mut c, &run2, false).unwrap();
     while imports::run_batch(&mut c).unwrap() {}
     let body = library::body(&c, &a).unwrap();
-    assert!(body.article.read_at.is_some() && body.article.archived_at.is_some());
+    assert!(body.article.read_at.is_none() && body.article.archived_at.is_some());
     assert_eq!(body.article.title, "Original");
     assert!(body.html.contains("Retained longer"));
     assert!(!library::feeds(&c).unwrap()[0].active);
@@ -59,11 +59,11 @@ fn durable_batches_replay_preserve_state_and_subscription_pause() {
     assert!(library::body(&c, &a).is_err());
 }
 #[test]
-fn portable_import_keeps_favorites() {
+fn portable_import_keeps_favorites_and_shelves() {
     let mut c = db();
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("favorites.json");
-    let input = json!({"format":"reading-list-v1","articles":[{"url":"https://example.com/fav","title":"Kept","status":"pending","archived_at":"2026-01-02T00:00:00Z","favorited_at":"2026-01-01T00:00:00Z"},{"url":"https://example.com/plain","title":"Plain","status":"pending"}]});
+    let input = json!({"format":"reading-list-v1","articles":[{"url":"https://example.com/fav","title":"Kept","status":"pending","archived_at":"2026-01-02T00:00:00Z","favorited_at":"2026-01-01T00:00:00Z","shelf":"library"},{"url":"https://example.com/plain","title":"Plain","status":"pending","shelf":"unknown"}]});
     std::fs::write(&path, serde_json::to_vec(&input).unwrap()).unwrap();
     let run = imports::stage(&mut c, &path).unwrap();
     imports::start(&mut c, &run, false).unwrap();
@@ -76,6 +76,9 @@ fn portable_import_keeps_favorites() {
         favorites[0].favorited_at.as_deref(),
         Some("2026-01-01T00:00:00.000Z")
     );
+    assert_eq!(favorites[0].shelf, Some(Shelf::Library));
+    let inbox = library::articles(&c, &Query::for_scope(Scope::Inbox), 0).unwrap();
+    assert_eq!((inbox.len(), inbox[0].shelf), (1, None));
 }
 #[test]
 fn export_excludes_credentials_and_retains_content_artifacts() {

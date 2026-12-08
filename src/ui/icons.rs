@@ -30,6 +30,22 @@ pub enum Icon {
     Sun,
     Moon,
     Filter,
+    UpNext,
+    Bolt,
+    Layers,
+    Books,
+    Shuffle,
+}
+impl Icon {
+    pub fn shelf(shelf: crate::domain::Shelf) -> Self {
+        use crate::domain::Shelf;
+        match shelf {
+            Shelf::UpNext => Self::UpNext,
+            Shelf::QuickHits => Self::Bolt,
+            Shelf::DeepDives => Self::Layers,
+            Shelf::Library => Self::Books,
+        }
+    }
 }
 pub fn draw(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
     let size = rect.width().min(rect.height());
@@ -253,6 +269,38 @@ pub fn draw(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
                     painter.circle_filled(p(x, y), size / 24., color);
                 }
             }
+        }
+        Icon::UpNext => {
+            line(&[(3., 4.), (7., 6.5), (3., 9.), (3., 4.)]);
+            line(&[(10., 6.5), (21., 6.5)]);
+            line(&[(3., 13.), (21., 13.)]);
+            line(&[(3., 19.), (21., 19.)]);
+        }
+        Icon::Bolt => line(&[
+            (13., 2.),
+            (4., 14.),
+            (12., 14.),
+            (11., 22.),
+            (20., 10.),
+            (12., 10.),
+            (13., 2.),
+        ]),
+        Icon::Layers => {
+            line(&[(12., 3.), (22., 8.), (12., 13.), (2., 8.), (12., 3.)]);
+            line(&[(2., 12.5), (12., 17.5), (22., 12.5)]);
+            line(&[(2., 17.), (12., 22.), (22., 17.)]);
+        }
+        Icon::Books => {
+            line(&[(3., 4.), (7., 4.), (7., 20.), (3., 20.), (3., 4.)]);
+            line(&[(7., 7.), (11., 7.), (11., 20.), (7., 20.)]);
+            line(&[(13., 6.), (17., 5.), (21., 19.), (17., 20.), (13., 6.)]);
+            line(&[(2., 21.5), (22., 21.5)]);
+        }
+        Icon::Shuffle => {
+            line(&[(3., 7.), (8., 7.), (16., 17.), (21., 17.)]);
+            line(&[(3., 17.), (8., 17.), (16., 7.), (21., 7.)]);
+            line(&[(18., 4.), (21., 7.), (18., 10.)]);
+            line(&[(18., 14.), (21., 17.), (18., 20.)]);
         }
         Icon::Upload => {
             line(&[(12., 17.), (12., 3.)]);

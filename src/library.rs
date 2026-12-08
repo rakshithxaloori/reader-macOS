@@ -18,12 +18,17 @@ impl Filter {
         };
         // A feed lists every article from that feed, whatever its state.
         if q.feed.is_empty() {
-            filter.sql.push_str(match q.scope {
-                Scope::Archive => " AND a.archived_at IS NOT NULL",
-                Scope::Favorites => " AND a.favorited_at IS NOT NULL",
-                Scope::Inbox => " AND a.archived_at IS NULL",
+            filter.sql.push_str(&match q.scope {
+                Scope::Archive => " AND a.archived_at IS NOT NULL".into(),
+                Scope::Favorites => " AND a.favorited_at IS NOT NULL".into(),
+                // The Library is reference, not a to-do list: it leaves the Inbox.
+                Scope::Inbox => " AND a.archived_at IS NULL AND a.shelf IS NOT 'library'".into(),
+                Scope::Library => " AND a.shelf='library'".into(),
+                Scope::UpNext => format!(" AND a.archived_at IS NULL AND {ROUTE}='next'"),
+                Scope::QuickHits => format!(" AND a.archived_at IS NULL AND {ROUTE}='quick'"),
+                Scope::DeepDives => format!(" AND a.archived_at IS NULL AND {ROUTE}='deep'"),
             });
-            if q.scope != Scope::Favorites {
+            if !q.scope.ignores_read() {
                 filter.sql.push_str(if q.read == ReadFilter::Read {
                     " AND a.read_at IS NOT NULL"
                 } else {
@@ -58,11 +63,20 @@ impl Filter {
         format!("?{}", self.values.len())
     }
 }
-const COLUMNS: &str = "a.id,a.url,a.title,a.author,a.site,a.excerpt,a.word_count,a.status,a.error,a.published_at,a.saved_at,a.read_at,a.archived_at,
+/// The shelf an article sits on: the one chosen, else routed by length.
+/// NULL while its length is unknown: 0 words and no PDF page count.
+macro_rules! route {
+    () => {
+        "COALESCE(a.shelf,CASE WHEN a.word_count>2500 OR a.pdf_pages>=5 THEN 'deep' WHEN a.word_count>0 THEN 'quick' END)"
+    };
+}
+const ROUTE: &str = route!();
+const COLUMNS: &str = concat!("a.id,a.url,a.title,a.author,a.site,a.excerpt,a.word_count,a.status,a.error,a.published_at,a.saved_at,a.read_at,a.archived_at,
 EXISTS(SELECT 1 FROM sources s WHERE s.user_id=a.user_id AND s.article_id=a.id AND s.kind<>'rss'),
 EXISTS(SELECT 1 FROM magazine_exclusions e WHERE e.user_id=a.user_id AND e.article_id=a.id),
 (SELECT count(*) FROM magazine_articles s JOIN magazines m ON m.id=s.magazine_id WHERE s.user_id=a.user_id AND s.article_id=a.id AND m.finalized_at IS NOT NULL),
-(SELECT count(*) FROM magazine_articles s JOIN magazines m ON m.id=s.magazine_id WHERE s.user_id=a.user_id AND s.article_id=a.id AND m.finalized_at IS NULL),a.logo_url,a.favorited_at";
+(SELECT count(*) FROM magazine_articles s JOIN magazines m ON m.id=s.magazine_id WHERE s.user_id=a.user_id AND s.article_id=a.id AND m.finalized_at IS NULL),a.logo_url,a.favorited_at,
+CASE WHEN a.shelf='library' THEN 'library' WHEN a.archived_at IS NULL THEN ", route!(), " END");
 /// Reserve write amplification before a durable mutation. In-memory synthetic
 /// databases have no managed disk files; file-backed lean databases share one owner.
 pub fn reserve_write(c: &Connection, bytes: u64) -> Result<Option<crate::storage::Reservation>> {
@@ -112,6 +126,10 @@ fn article_row(r: &Row<'_>) -> rusqlite::Result<Article> {
         drafted: r.get(16)?,
         logo_url: r.get(17)?,
         favorited_at: r.get(18)?,
+        shelf: r
+            .get::<_, Option<String>>(19)?
+            .as_deref()
+            .and_then(Shelf::parse),
     })
 }
 pub fn articles(c: &Connection, q: &Query, offset: usize) -> Result<Vec<Article>> {
@@ -263,7 +281,7 @@ pub fn save_in_transaction(
         |r| r.get(0),
     )?);
     let restored = if kind == ArrivalKind::Web || kind == ArrivalKind::WhatsApp {
-        tx.execute("UPDATE articles SET deleted_at=NULL,read_at=NULL,archived_at=NULL,favorited_at=NULL,status='pending',saved_at=now() WHERE user_id=?1 AND id=?2 AND deleted_at IS NOT NULL AND (?3='web' OR NOT EXISTS(SELECT 1 FROM sources WHERE user_id=?1 AND kind=?3 AND source_key=?4))",params![OWNER,id.0,kind.as_str(),key])?>0
+        tx.execute("UPDATE articles SET deleted_at=NULL,read_at=NULL,archived_at=NULL,favorited_at=NULL,shelf=NULL,status='pending',saved_at=now() WHERE user_id=?1 AND id=?2 AND deleted_at IS NOT NULL AND (?3='web' OR NOT EXISTS(SELECT 1 FROM sources WHERE user_id=?1 AND kind=?3 AND source_key=?4))",params![OWNER,id.0,kind.as_str(),key])?>0
     } else {
         false
     };
@@ -284,7 +302,9 @@ pub fn update(
         invalidate_cache(c, id)?;
     }
     let tx = c.unchecked_transaction()?;
-    ensure!(tx.execute("UPDATE articles SET read_at=CASE WHEN ?4=1 THEN COALESCE(read_at,now()) WHEN ?3 IS NULL THEN read_at WHEN ?3=1 THEN COALESCE(read_at,now()) ELSE NULL END, archived_at=CASE WHEN ?4 IS NULL THEN archived_at WHEN ?4=1 THEN COALESCE(archived_at,now()) ELSE NULL END WHERE user_id=?1 AND id=?2 AND deleted_at IS NULL",params![OWNER,id.0,read,archived])?==1,"Article not found");
+    // Archiving leaves read state alone. Reading or archiving finishes an
+    // Up Next article, which frees its place in the queue.
+    ensure!(tx.execute("UPDATE articles SET read_at=CASE WHEN ?3 IS NULL THEN read_at WHEN ?3=1 THEN COALESCE(read_at,now()) ELSE NULL END, archived_at=CASE WHEN ?4 IS NULL THEN archived_at WHEN ?4=1 THEN COALESCE(archived_at,now()) ELSE NULL END, shelf=CASE WHEN shelf='next' AND (?3=1 OR ?4=1) THEN NULL ELSE shelf END WHERE user_id=?1 AND id=?2 AND deleted_at IS NULL",params![OWNER,id.0,read,archived])?==1,"Article not found");
     if archived == Some(true) && crate::db_compat::is_lean(&tx)? {
         tx.execute(
             "UPDATE articles SET html='',logo_url=NULL WHERE user_id=?1 AND id=?2",
@@ -300,6 +320,45 @@ pub fn favorite(c: &Connection, id: &ArticleId, favorited: bool) -> Result<()> {
     let _reservation = reserve_write(c, 131_072)?;
     ensure!(c.execute("UPDATE articles SET favorited_at=CASE WHEN ?3 THEN COALESCE(favorited_at,now()) ELSE NULL END WHERE user_id=?1 AND id=?2 AND deleted_at IS NULL",params![OWNER,id.0,favorited])?==1,"Article not found");
     Ok(())
+}
+/// Put an article on a shelf, or back to routing by length with `None`.
+/// A full Up Next refuses new articles unless `replace` names one to remove.
+pub fn shelve(
+    c: &mut Connection,
+    id: &ArticleId,
+    shelf: Option<Shelf>,
+    replace: Option<&ArticleId>,
+) -> Result<()> {
+    let _reservation = reserve_write(c, 131_072)?;
+    let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if let Some(old) = replace {
+        tx.execute(
+            "UPDATE articles SET shelf=NULL WHERE user_id=?1 AND id=?2 AND shelf='next'",
+            params![OWNER, old.0],
+        )?;
+    }
+    if shelf == Some(Shelf::UpNext) {
+        let queued: u32 = tx.query_row("SELECT count(*) FROM articles WHERE user_id=?1 AND id<>?2 AND deleted_at IS NULL AND archived_at IS NULL AND shelf='next'", params![OWNER, id.0], |r| r.get(0))?;
+        ensure!(
+            queued < Shelf::UP_NEXT_LIMIT,
+            "Up Next is full. Finish or remove an article first."
+        );
+    }
+    // Up Next, Quick Hits and Deep Dives are to-read shelves, so an article
+    // joins them unarchived; the Library holds archived articles too.
+    ensure!(tx.execute("UPDATE articles SET shelf=?3,archived_at=CASE WHEN ?3 IN ('next','quick','deep') THEN NULL ELSE archived_at END WHERE user_id=?1 AND id=?2 AND deleted_at IS NULL",params![OWNER,id.0,shelf.map(Shelf::as_str)])?==1,"Article not found");
+    tx.commit()?;
+    Ok(())
+}
+/// The Up Next queue, oldest first, for swapping an article out.
+pub fn up_next(c: &Connection) -> Result<Vec<(ArticleId, String)>> {
+    Ok(c.prepare_cached("SELECT id,title FROM articles WHERE user_id=?1 AND deleted_at IS NULL AND archived_at IS NULL AND shelf='next' ORDER BY saved_at,id")?
+        .query_map([OWNER], |r| Ok((ArticleId(r.get(0)?), r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+/// One random unread article from the Archive or the Library, if any.
+pub fn serendipity(c: &Connection) -> Result<Option<ArticleId>> {
+    Ok(c.query_row("SELECT id FROM articles WHERE user_id=?1 AND deleted_at IS NULL AND read_at IS NULL AND (archived_at IS NOT NULL OR shelf='library') ORDER BY random() LIMIT 1", [OWNER], |r| r.get(0)).optional()?.map(ArticleId))
 }
 pub fn delete(c: &mut Connection, ids: &[ArticleId]) -> Result<usize> {
     let _reservation = reserve_write(c, 131_072 + ids.len() as u64 * 8192)?;
@@ -585,8 +644,9 @@ mod presentation_tests {
     /// The filter as it was when every clause took a bound parameter; built
     /// filters must select exactly the same rows in the same order.
     const PARAMETER_FILTER: &str = "a.user_id=?1 AND a.deleted_at IS NULL
-AND (?7<>'' OR CASE ?2 WHEN 'archive' THEN a.archived_at IS NOT NULL WHEN 'favorites' THEN a.favorited_at IS NOT NULL ELSE a.archived_at IS NULL END)
-AND (?7<>'' OR ?2='favorites' OR CASE WHEN ?3='unread' THEN a.read_at IS NULL ELSE a.read_at IS NOT NULL END)
+AND (?7<>'' OR CASE ?2 WHEN 'archive' THEN a.archived_at IS NOT NULL WHEN 'favorites' THEN a.favorited_at IS NOT NULL WHEN 'library' THEN a.shelf='library' WHEN 'active' THEN a.archived_at IS NULL AND a.shelf IS NOT 'library'
+  ELSE a.archived_at IS NULL AND COALESCE(a.shelf,CASE WHEN a.word_count>2500 OR a.pdf_pages>=5 THEN 'deep' WHEN a.word_count>0 THEN 'quick' END)=?2 END)
+AND (?7<>'' OR ?2 IN ('favorites','archive','next','library') OR CASE WHEN ?3='unread' THEN a.read_at IS NULL ELSE a.read_at IS NOT NULL END)
 AND (?7='' OR EXISTS(SELECT 1 FROM sources f WHERE f.user_id=a.user_id AND f.article_id=a.id AND f.kind='rss' AND substr(f.source_key,1,length(?7)+1)=?7||':'))
 AND (?4='' OR instr(lower(a.title || ' ' || coalesce(a.author,'') || ' ' || a.url || ' ' || a.site || ' ' || a.excerpt),lower(?4))>0)
 AND (?5='' OR publication_hostname(a.url)=?5)
@@ -627,10 +687,18 @@ AND (?6='all' OR (?6='saved')=EXISTS(SELECT 1 FROM sources s WHERE s.user_id=a.u
                 )
                 .unwrap();
             }
-            c.execute("UPDATE articles SET saved_at=?2,read_at=CASE WHEN ?3%3=0 THEN now() END,archived_at=CASE WHEN ?3%5<2 THEN now() END,favorited_at=CASE WHEN ?3%7=0 THEN now() END,deleted_at=CASE WHEN ?3%11=0 THEN now() END,author=CASE WHEN ?3%2=0 THEN 'Writer' END,word_count=?3%13,site=CASE WHEN ?3%4=0 THEN '' ELSE 'Site' END WHERE id=?1", params![id.0, format!("2026-01-{:02}", 1 + i % 20), i as i64]).unwrap();
+            c.execute("UPDATE articles SET saved_at=?2,read_at=CASE WHEN ?3%3=0 THEN now() END,archived_at=CASE WHEN ?3%5<2 THEN now() END,favorited_at=CASE WHEN ?3%7=0 THEN now() END,deleted_at=CASE WHEN ?3%11=0 THEN now() END,author=CASE WHEN ?3%2=0 THEN 'Writer' END,word_count=CASE WHEN ?3%10=3 THEN 3000 ELSE ?3%13 END,shelf=CASE ?3%6 WHEN 0 THEN 'next' WHEN 1 THEN 'library' WHEN 2 THEN 'deep' END,pdf_pages=CASE WHEN ?3%8=5 THEN 6 END,site=CASE WHEN ?3%4=0 THEN '' ELSE 'Site' END WHERE id=?1", params![id.0, format!("2026-01-{:02}", 1 + i % 20), i as i64]).unwrap();
         }
         let mut checked = 0;
-        for scope in [Scope::Inbox, Scope::Favorites, Scope::Archive] {
+        for scope in [
+            Scope::Inbox,
+            Scope::Favorites,
+            Scope::Archive,
+            Scope::UpNext,
+            Scope::QuickHits,
+            Scope::DeepDives,
+            Scope::Library,
+        ] {
             for read in [ReadFilter::Unread, ReadFilter::Read] {
                 for origin in [Origin::All, Origin::Saved, Origin::Rss] {
                     for sort in Sort::ALL {
@@ -652,6 +720,10 @@ AND (?6='all' OR (?6='saved')=EXISTS(SELECT 1 FROM sources s WHERE s.user_id=a.u
                                     Scope::Inbox => "active",
                                     Scope::Favorites => "favorites",
                                     Scope::Archive => "archive",
+                                    Scope::UpNext => "next",
+                                    Scope::QuickHits => "quick",
+                                    Scope::DeepDives => "deep",
+                                    Scope::Library => "library",
                                 },
                                 if read == ReadFilter::Read {
                                     "read"

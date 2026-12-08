@@ -62,25 +62,36 @@ pub fn draw(ui: &mut Ui, current: View, actions: &mut Vec<Action>) {
                     actions.push(Action::SaveDialog);
                 }
                 ui.add_space(20.);
-                for (view, symbol) in [
-                    (View::Inbox, Icon::Inbox),
-                    (View::Favorites, Icon::Star),
-                    (View::Archive, Icon::Archive),
-                    (View::Feeds, Icon::Rss),
-                    (View::Magazines, Icon::Newspaper),
-                    (View::WhatsApp, Icon::Message),
-                    (View::ImportExport, Icon::Download),
-                ] {
-                    if view == View::Feeds {
-                        ui.add_space(16.);
-                        ui.separator();
-                        ui.add_space(16.);
-                    }
-                    if control(ui, symbol, view.label(), view == current, false) {
-                        actions.push(Action::Navigate(view));
-                    }
-                    ui.add_space(4.);
-                }
+                // Eleven destinations outgrow short windows: they scroll, and the
+                // theme switch stays pinned at the bottom.
+                egui::ScrollArea::vertical()
+                    .max_height((ui.available_height() - 48.).max(0.))
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                    .show(ui, |ui| {
+                        for (view, symbol) in [
+                            (View::Inbox, Icon::Inbox),
+                            (View::UpNext, Icon::shelf(Shelf::UpNext)),
+                            (View::QuickHits, Icon::shelf(Shelf::QuickHits)),
+                            (View::DeepDives, Icon::shelf(Shelf::DeepDives)),
+                            (View::Library, Icon::shelf(Shelf::Library)),
+                            (View::Favorites, Icon::Star),
+                            (View::Archive, Icon::Archive),
+                            (View::Feeds, Icon::Rss),
+                            (View::Magazines, Icon::Newspaper),
+                            (View::WhatsApp, Icon::Message),
+                            (View::ImportExport, Icon::Download),
+                        ] {
+                            if view == View::Feeds {
+                                ui.add_space(16.);
+                                ui.separator();
+                                ui.add_space(16.);
+                            }
+                            if control(ui, symbol, view.label(), view == current, false) {
+                                actions.push(Action::Navigate(view));
+                            }
+                            ui.add_space(4.);
+                        }
+                    });
                 ui.allocate_space(vec2(0., (ui.available_height() - 48.).max(0.)));
                 let dark = ui.visuals().dark_mode;
                 if control(

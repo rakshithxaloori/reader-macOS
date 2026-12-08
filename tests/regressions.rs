@@ -183,6 +183,7 @@ fn body(media: Vec<(String, Vec<u8>)>) -> ArticleBody {
             read_at: None,
             archived_at: None,
             favorited_at: None,
+            shelf: None,
             deliberate: true,
             excluded: false,
             printed: 0,

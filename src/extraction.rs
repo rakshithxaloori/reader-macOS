@@ -18,6 +18,8 @@ pub struct Extraction {
     pub published_at: Option<String>,
     pub logo_sources: Vec<String>,
     pub source_sha256: String,
+    /// A PDF's page count, which routes it to Deep Dives; 0 for web pages.
+    pub pdf_pages: u32,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RetentionDecision {
@@ -739,6 +741,7 @@ pub fn extract(body: &str, url: &str) -> Result<Extraction, String> {
         published_at: article.published_time,
         logo_sources,
         source_sha256,
+        pdf_pages: 0,
     })
 }
 /// True for a PDF response: its declared type, or PDF bytes sent as a generic download.
@@ -817,6 +820,7 @@ fn pdf_extraction(
         published_at: None,
         logo_sources: Vec::new(),
         source_sha256,
+        pdf_pages: u32::try_from(pdf.pages.len()).unwrap_or(u32::MAX),
     })
 }
 /// Reflow PDFKit's hard-wrapped lines into paragraphs. A paragraph ends at a
@@ -981,6 +985,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(copy.title, "Paper Title");
+        assert_eq!(copy.pdf_pages, 2);
         assert_eq!(copy.site, "example.org");
         assert_eq!(copy.author.as_deref(), Some("A. Writer"));
         assert_eq!(copy.status, CopyStatus::Saved);

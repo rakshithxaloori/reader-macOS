@@ -6,8 +6,17 @@ use egui::{Context, RichText, vec2};
 pub enum Kind<'a> {
     SaveLink,
     AddFeed,
-    Delete { description: &'a str },
-    Details { title: &'a str, message: &'a str },
+    Delete {
+        description: &'a str,
+    },
+    Details {
+        title: &'a str,
+        message: &'a str,
+    },
+    /// Up Next is full: pick one of its titles to make room.
+    SwapUpNext {
+        queue: &'a [String],
+    },
 }
 
 #[derive(Default)]
@@ -15,6 +24,8 @@ pub struct Input {
     pub value: String,
     pub error: String,
     pub focus: bool,
+    /// The queue entry picked in `SwapUpNext`.
+    pub choice: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +46,7 @@ pub fn draw(ctx: &Context, kind: Kind<'_>, input: &mut Input) -> Option<Decision
         Kind::AddFeed => "Add a feed",
         Kind::Delete { .. } => "Delete articles",
         Kind::Details { title, .. } => title,
+        Kind::SwapUpNext { .. } => "Up Next is full",
     };
     let response = controls::modal(
         egui::Id::new(if details {
@@ -74,6 +86,13 @@ pub fn draw(ctx: &Context, kind: Kind<'_>, input: &mut Input) -> Option<Decision
                         .size(12.)
                         .color(colors.muted),
                 );
+            }
+            Kind::SwapUpNext { queue } => {
+                ui.label("Finish one first, or choose one to take off Up Next.");
+                ui.add_space(10.);
+                for (index, title) in queue.iter().enumerate() {
+                    ui.radio_value(&mut input.choice, Some(index), title.as_str());
+                }
             }
             Kind::SaveLink | Kind::AddFeed => {
                 let feed = matches!(kind, Kind::AddFeed);
@@ -137,18 +156,24 @@ pub fn draw(ctx: &Context, kind: Kind<'_>, input: &mut Input) -> Option<Decision
                     Kind::SaveLink => "Save link",
                     Kind::AddFeed => "Add feed",
                     Kind::Delete { .. } => "Delete articles",
+                    Kind::SwapUpNext { .. } => "Swap",
                     Kind::Details { .. } => unreachable!(),
                 };
-                if controls::action(
-                    ui,
-                    label,
-                    if matches!(kind, Kind::Delete { .. }) {
-                        ButtonKind::Danger
-                    } else {
-                        ButtonKind::Primary
-                    },
-                )
-                .clicked()
+                let ready = !matches!(kind, Kind::SwapUpNext { .. }) || input.choice.is_some();
+                if ui
+                    .add_enabled_ui(ready, |ui| {
+                        controls::action(
+                            ui,
+                            label,
+                            if matches!(kind, Kind::Delete { .. }) {
+                                ButtonKind::Danger
+                            } else {
+                                ButtonKind::Primary
+                            },
+                        )
+                    })
+                    .inner
+                    .clicked()
                 {
                     decision = Some(Decision::Submit);
                 }

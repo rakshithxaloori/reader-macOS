@@ -18,6 +18,10 @@ pub enum View {
     Inbox,
     Favorites,
     Archive,
+    UpNext,
+    QuickHits,
+    DeepDives,
+    Library,
     Feeds,
     Magazines,
     WhatsApp,
@@ -31,6 +35,10 @@ impl View {
             Self::Inbox => Some(Scope::Inbox),
             Self::Favorites => Some(Scope::Favorites),
             Self::Archive => Some(Scope::Archive),
+            Self::UpNext => Some(Scope::UpNext),
+            Self::QuickHits => Some(Scope::QuickHits),
+            Self::DeepDives => Some(Scope::DeepDives),
+            Self::Library => Some(Scope::Library),
             _ => None,
         }
     }
@@ -39,6 +47,10 @@ impl View {
             Self::Inbox => "Inbox",
             Self::Favorites => "Favorites",
             Self::Archive => "Archive",
+            Self::UpNext => crate::domain::Shelf::UpNext.label(),
+            Self::QuickHits => crate::domain::Shelf::QuickHits.label(),
+            Self::DeepDives => crate::domain::Shelf::DeepDives.label(),
+            Self::Library => crate::domain::Shelf::Library.label(),
             Self::Feeds => "Your feeds",
             Self::Magazines => "Magazines",
             Self::WhatsApp => "WhatsApp",
@@ -50,6 +62,11 @@ impl View {
 pub enum Action {
     Navigate(View),
     Open(ArticleId),
+    /// Put an article on a shelf, or back to routing by length with `None`.
+    Shelve {
+        id: ArticleId,
+        shelf: Option<Shelf>,
+    },
     CloseReader,
     OpenArticlePdf,
     /// Show the original PDF (true) or the extracted text in the reader.
