@@ -62,10 +62,10 @@ pub fn draw(ui: &mut Ui, current: View, actions: &mut Vec<Action>) {
                     actions.push(Action::SaveDialog);
                 }
                 ui.add_space(20.);
-                // Eleven destinations outgrow short windows: they scroll, and the
-                // theme switch stays pinned at the bottom.
+                // Eleven destinations outgrow short windows: they scroll, and
+                // Serendipity and the theme switch stay pinned at the bottom.
                 egui::ScrollArea::vertical()
-                    .max_height((ui.available_height() - 48.).max(0.))
+                    .max_height((ui.available_height() - 96.).max(0.))
                     .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                     .show(ui, |ui| {
                         for (view, symbol) in [
@@ -92,7 +92,17 @@ pub fn draw(ui: &mut Ui, current: View, actions: &mut Vec<Action>) {
                             ui.add_space(4.);
                         }
                     });
-                ui.allocate_space(vec2(0., (ui.available_height() - 48.).max(0.)));
+                ui.allocate_space(vec2(0., (ui.available_height() - 96.).max(0.)));
+                if control(
+                    ui,
+                    Icon::Shuffle,
+                    "Serendipity: open a random unread article from the Archive or Library",
+                    false,
+                    false,
+                ) {
+                    actions.push(Action::Command(Command::Serendipity));
+                }
+                ui.add_space(4.);
                 let dark = ui.visuals().dark_mode;
                 if control(
                     ui,

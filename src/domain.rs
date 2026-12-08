@@ -33,13 +33,17 @@ pub enum Scope {
     Library,
 }
 impl Scope {
-    /// Lists that show every article whatever its read state; the others
-    /// filter by the Unread / Read switch.
+    /// Lists that show every article whatever its read state.
     pub fn ignores_read(self) -> bool {
         matches!(
             self,
             Self::Favorites | Self::Archive | Self::UpNext | Self::Library
         )
+    }
+    /// Only the Inbox has the Unread / Read switch. Quick Hits and Deep
+    /// Dives are to-read lists: they show unread articles only.
+    pub fn has_read_switch(self) -> bool {
+        self == Self::Inbox
     }
 }
 /// Where an unarchived article waits, by effort and intent. Articles with no

@@ -15,13 +15,14 @@ version for fixes. Each release is a `vX.Y.Z` tag on `main`.
     article frees its place.
   - **Quick Hits** and **Deep Dives** fill themselves by length: articles over
     2,500 words and PDFs of 5 or more pages are Deep Dives, shorter ones Quick
-    Hits. Choosing a shelf by hand overrides the length.
+    Hits. Choosing a shelf by hand overrides the length. Both list unread
+    articles only.
   - **Library** holds reference articles to search when a topic comes up. It
     is not a to-do list, so its articles leave the Inbox.
 - Shelf buttons in the reader toolbar move the open article to any shelf, or
   take it off Up Next or the Library.
-- A Serendipity button in every list opens one random unread article from the
-  Archive or the Library.
+- A Serendipity button at the bottom of the sidebar opens one random unread
+  article from the Archive or the Library.
 - Exports carry each article's chosen shelf, and imports restore it.
 
 ### Changed

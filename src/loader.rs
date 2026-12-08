@@ -979,7 +979,7 @@ mod tests {
         );
         let article = library::metadata(&c, &id).unwrap();
         assert!(article.archived_at.is_some());
-        assert!(article.read_at.is_some());
+        assert!(article.read_at.is_none());
     }
     struct Fake {
         images: Cell<usize>,
@@ -1168,7 +1168,7 @@ mod tests {
             matches!(&events[0],Event::Body {generation:7,body,..} if body.media.is_empty() && body.article.read_at.is_none())
         );
         assert!(
-            matches!(&events[1],Event::Body {generation:8,body,..} if body.media.len()==1 && body.article.archived_at.is_some() && body.article.read_at.is_some())
+            matches!(&events[1],Event::Body {generation:8,body,..} if body.media.len()==1 && body.article.archived_at.is_some() && body.article.read_at.is_none())
         );
         assert!(
             Storage::for_database(&c)

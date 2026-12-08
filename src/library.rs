@@ -29,11 +29,13 @@ impl Filter {
                 Scope::DeepDives => format!(" AND a.archived_at IS NULL AND {ROUTE}='deep'"),
             });
             if !q.scope.ignores_read() {
-                filter.sql.push_str(if q.read == ReadFilter::Read {
-                    " AND a.read_at IS NOT NULL"
-                } else {
-                    " AND a.read_at IS NULL"
-                });
+                filter
+                    .sql
+                    .push_str(if q.read == ReadFilter::Read && q.scope.has_read_switch() {
+                        " AND a.read_at IS NOT NULL"
+                    } else {
+                        " AND a.read_at IS NULL"
+                    });
             }
         } else {
             // Source keys are `feed:item`; a key range is the prefix match.
@@ -646,7 +648,7 @@ mod presentation_tests {
     const PARAMETER_FILTER: &str = "a.user_id=?1 AND a.deleted_at IS NULL
 AND (?7<>'' OR CASE ?2 WHEN 'archive' THEN a.archived_at IS NOT NULL WHEN 'favorites' THEN a.favorited_at IS NOT NULL WHEN 'library' THEN a.shelf='library' WHEN 'active' THEN a.archived_at IS NULL AND a.shelf IS NOT 'library'
   ELSE a.archived_at IS NULL AND COALESCE(a.shelf,CASE WHEN a.word_count>2500 OR a.pdf_pages>=5 THEN 'deep' WHEN a.word_count>0 THEN 'quick' END)=?2 END)
-AND (?7<>'' OR ?2 IN ('favorites','archive','next','library') OR CASE WHEN ?3='unread' THEN a.read_at IS NULL ELSE a.read_at IS NOT NULL END)
+AND (?7<>'' OR ?2 IN ('favorites','archive','next','library') OR CASE WHEN ?3='unread' OR ?2 IN ('quick','deep') THEN a.read_at IS NULL ELSE a.read_at IS NOT NULL END)
 AND (?7='' OR EXISTS(SELECT 1 FROM sources f WHERE f.user_id=a.user_id AND f.article_id=a.id AND f.kind='rss' AND substr(f.source_key,1,length(?7)+1)=?7||':'))
 AND (?4='' OR instr(lower(a.title || ' ' || coalesce(a.author,'') || ' ' || a.url || ' ' || a.site || ' ' || a.excerpt),lower(?4))>0)
 AND (?5='' OR publication_hostname(a.url)=?5)

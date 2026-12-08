@@ -63,16 +63,6 @@ pub fn draw(ui: &mut Ui, state: State<'_>, actions: &mut Vec<Action>) -> f32 {
                 ));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let more = controls::icon_button(ui, Icon::More, "Library actions", false);
-                    if controls::icon_button(
-                        ui,
-                        Icon::Shuffle,
-                        "Serendipity: open a random unread article from the Archive or Library",
-                        false,
-                    )
-                    .clicked()
-                    {
-                        actions.push(Action::Command(Command::Serendipity));
-                    }
                     egui::Popup::menu(&more)
                         .align(egui::emath::RectAlign::BOTTOM_END)
                         .align_alternatives(&[])
@@ -132,7 +122,7 @@ pub fn draw(ui: &mut Ui, state: State<'_>, actions: &mut Vec<Action>) -> f32 {
                     let unread = q.read == ReadFilter::Unread;
                     // Feeds and some scopes list every article regardless of read state.
                     if q.feed.is_empty()
-                        && !q.scope.ignores_read()
+                        && q.scope.has_read_switch()
                         && let Some(choice) =
                             controls::segmented(ui, &["Unread", "Read"], usize::from(!unread))
                     {
@@ -791,7 +781,7 @@ pub fn draw(ui: &mut Ui, state: State<'_>, actions: &mut Vec<Action>) -> f32 {
                     || !state.query.publication.is_empty()
                     || state.query.origin != Origin::All;
                 let unread = state.query.read == ReadFilter::Unread;
-                let all_states = state.query.scope.ignores_read();
+                let switch = state.query.scope.has_read_switch();
                 let (title, description) = if empty_library {
                     (
                         "Your reading list starts here",
@@ -802,7 +792,7 @@ pub fn draw(ui: &mut Ui, state: State<'_>, actions: &mut Vec<Action>) -> f32 {
                         "No matching articles",
                         "Try a different search or clear your filters.",
                     )
-                } else if let Some(empty) = shelf_empty(state.view, unread) {
+                } else if let Some(empty) = shelf_empty(state.view) {
                     empty
                 } else if unread {
                     (
@@ -842,7 +832,7 @@ pub fn draw(ui: &mut Ui, state: State<'_>, actions: &mut Vec<Action>) -> f32 {
                             query.origin = Origin::All;
                             actions.push(Action::Query(query));
                         }
-                    } else if !all_states
+                    } else if switch
                         && controls::action(
                             ui,
                             if unread {
@@ -869,8 +859,8 @@ pub fn draw(ui: &mut Ui, state: State<'_>, actions: &mut Vec<Action>) -> f32 {
 }
 
 /// What an empty view says when nothing filters it. Scopes that list every
-/// read state always have one; Quick Hits and Deep Dives only when unread.
-fn shelf_empty(view: View, unread: bool) -> Option<(&'static str, &'static str)> {
+/// read state, and the unread-only Quick Hits and Deep Dives, always have one.
+fn shelf_empty(view: View) -> Option<(&'static str, &'static str)> {
     Some(match view {
         View::Favorites => (
             "No favorites yet",
@@ -888,11 +878,11 @@ fn shelf_empty(view: View, unread: bool) -> Option<(&'static str, &'static str)>
             "Your Library is empty",
             "Keep reference articles here to search when a topic comes up. Nothing here is a to-do.",
         ),
-        View::QuickHits if unread => (
+        View::QuickHits => (
             "No quick hits waiting",
             "Articles up to 2,500 words land here when they are saved.",
         ),
-        View::DeepDives if unread => (
+        View::DeepDives => (
             "No deep dives waiting",
             "Articles over 2,500 words and PDFs of 5 or more pages land here.",
         ),
