@@ -1474,6 +1474,13 @@ impl eframe::App for App {
                 _ => {}
             }
         }
+        // The rail spans the full height, so feedback never moves its pinned
+        // bottom buttons.
+        egui::Panel::left("navigation")
+            .exact_size(64.)
+            .resizable(false)
+            .frame(egui::Frame::NONE.fill(colors.sidebar))
+            .show(ui, |ui| ui::rail::draw(ui, self.view, &mut actions));
         if !self.error.is_empty() || !self.notice.is_empty() {
             // Reserve real layout space so native reader children never cover
             // feedback, and feedback never hides the article or takes focus.
@@ -1545,11 +1552,6 @@ impl eframe::App for App {
                     }
                 });
         }
-        egui::Panel::left("navigation")
-            .exact_size(64.)
-            .resizable(false)
-            .frame(egui::Frame::NONE.fill(colors.sidebar))
-            .show(ui, |ui| ui::rail::draw(ui, self.view, &mut actions));
         if let Some(scope) = self.view.scope() {
             let width = if ui.available_width() + 64. < 1100. {
                 300.
