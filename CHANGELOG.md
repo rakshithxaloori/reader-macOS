@@ -5,7 +5,7 @@ All notable changes to Reader (formerly Read Later and Reading List) are recorde
 a library conversion, a minor version for features and redesigns, and a patch
 version for fixes. Each release is a `vX.Y.Z` tag on `main`.
 
-## [Unreleased]
+## [0.3.11] - 2026-12-08
 
 ### Added
 - Triage shelves beside Inbox, Favorites and Archive, sorted by effort and
@@ -28,6 +28,8 @@ version for fixes. Each release is a `vX.Y.Z` tag on `main`.
 ### Changed
 - Archiving no longer marks an article read. The Archive lists read and unread
   articles together, with a dot on the unread ones.
+- Article rows show the publication date under every sort. An item with no
+  publication date shows its saved date as "Saved <date>".
 
 ## [0.3.10] - 2026-12-04
 

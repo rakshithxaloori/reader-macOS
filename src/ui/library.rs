@@ -715,7 +715,12 @@ pub fn draw(ui: &mut Ui, state: State<'_>, actions: &mut Vec<Action>) -> f32 {
                     CopyStatus::Pending => host.push_str(" · Fetching"),
                     CopyStatus::Partial | CopyStatus::Saved => {}
                 }
-                let date = date_label(&article.saved_at);
+                // Rows always show the publication date, whatever the sort. Items
+                // without one say they show the saved date instead.
+                let date = article.published_at.as_deref().map_or_else(
+                    || format!("Saved {}", date_label(&article.saved_at)),
+                    date_label,
+                );
                 let date_galley = ui
                     .fonts_mut(|f| f.layout_no_wrap(date, FontId::proportional(10.), colors.muted));
                 let host_width = (width - date_galley.size().x - 12.).max(0.);
