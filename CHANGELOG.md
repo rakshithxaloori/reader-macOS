@@ -5,6 +5,18 @@ All notable changes to Reader (formerly Read Later and Reading List) are recorde
 a library conversion, a minor version for features and redesigns, and a patch
 version for fixes. Each release is a `vX.Y.Z` tag on `main`.
 
+## [0.3.12] - 2026-12-09
+
+### Added
+- The Inbox clears itself: articles nobody has touched for 30 days move to the
+  Archive automatically. Opening, reading, restoring, shelving or favoriting
+  an article resets its clock, and imported articles start a fresh one. Up
+  Next and Favorites are never swept, and archiving keeps an article's read
+  state, so swept articles stay unread for Serendipity. Choose After 21 Days,
+  After 30 Days or Never under Reader > Archive Untouched Inbox Articles. The
+  sweep runs at launch and at most hourly while Reader is open, and a notice
+  says how many articles moved.
+
 ## [0.3.11] - 2026-12-08
 
 ### Added
