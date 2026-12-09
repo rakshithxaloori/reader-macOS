@@ -27,11 +27,16 @@ pub struct Settings {
     /// Unix seconds of the last completed launch check.
     pub last_update_check: i64,
     pub skipped_update: Option<String>,
+    /// Archive Inbox articles untouched for this many days; 0 turns it off.
+    pub inbox_archive_days: u32,
     pub up_next: ShelfList,
     pub quick_hits: ShelfList,
     pub deep_dives: ShelfList,
     pub library: ShelfList,
 }
+/// The Inbox auto-archive choices offered in the menu, in days (0 = never).
+pub const INBOX_ARCHIVE_DAYS: [u32; 3] = [0, 21, 30];
+
 /// The persisted list preferences of one triage shelf.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ShelfList {
@@ -73,6 +78,7 @@ impl Default for Settings {
             check_for_updates_on_launch: true,
             last_update_check: 0,
             skipped_update: None,
+            inbox_archive_days: 30,
             up_next: ShelfList::new(Scope::UpNext),
             quick_hits: ShelfList::new(Scope::QuickHits),
             deep_dives: ShelfList::new(Scope::DeepDives),
@@ -162,6 +168,9 @@ impl Settings {
                     if !v.is_finite() || !(600.0..=5000.0).contains(v) {
                         *v = fallback;
                     }
+                }
+                if !INBOX_ARCHIVE_DAYS.contains(&s.inbox_archive_days) {
+                    s.inbox_archive_days = Settings::default().inbox_archive_days;
                 }
                 s.inbox_loaded = s.inbox_loaded.clamp(60, 1_000_000);
                 s.favorites_loaded = s.favorites_loaded.clamp(60, 1_000_000);
@@ -295,5 +304,20 @@ mod tests {
         assert!(!loaded.update_check_due(i64::MAX));
         assert_eq!(loaded.skipped_update.as_deref(), Some("0.4.0"));
         assert_eq!(loaded.reader_size, 24.);
+    }
+    #[test]
+    fn inbox_archive_defaults_to_thirty_days_and_keeps_only_offered_choices() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("reader.json");
+        std::fs::write(&path, br#"{"reader_size": 24.0}"#).unwrap();
+        assert_eq!(Settings::load(&path).inbox_archive_days, 30);
+        for days in INBOX_ARCHIVE_DAYS {
+            let mut settings = Settings::load(&path);
+            settings.inbox_archive_days = days;
+            settings.save(&path).unwrap();
+            assert_eq!(Settings::load(&path).inbox_archive_days, days);
+        }
+        std::fs::write(&path, br#"{"inbox_archive_days": 7}"#).unwrap();
+        assert_eq!(Settings::load(&path).inbox_archive_days, 30);
     }
 }

@@ -156,6 +156,17 @@ pub fn initialize(connection: &Connection) -> anyhow::Result<()> {
     if !shelves {
         transaction.execute_batch("ALTER TABLE articles ADD COLUMN shelf TEXT CHECK(shelf IN ('next','quick','deep','library')); ALTER TABLE articles ADD COLUMN pdf_pages INTEGER CHECK(pdf_pages>0); INSERT INTO native_schema_migrations(version) VALUES(4);")?;
     }
+    // Native migration 5: when the reader last acted on an article (opened,
+    // read, archived, restored, shelved or favorited it). NULL means never;
+    // the Inbox sweep then falls back to the saved and read times.
+    let touched: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM native_schema_migrations WHERE version=5)",
+        [],
+        |row| row.get(0),
+    )?;
+    if !touched {
+        transaction.execute_batch("ALTER TABLE articles ADD COLUMN touched_at TEXT; INSERT INTO native_schema_migrations(version) VALUES(5);")?;
+    }
     transaction.commit()?;
     if is_lean(connection)? {
         configure_lean(connection)?;

@@ -91,8 +91,12 @@ pub fn reserve_write(c: &Connection, bytes: u64) -> Result<Option<crate::storage
     }
 }
 fn invalidate_cache(c: &Connection, id: &ArticleId) -> Result<()> {
+    invalidate_caches(c, std::slice::from_ref(id))
+}
+fn invalidate_caches(c: &Connection, ids: &[ArticleId]) -> Result<()> {
     if crate::db_compat::is_lean(c)? && crate::storage::database_path(c)?.is_some() {
-        crate::storage::Storage::for_database(c)?.invalidate(&id.0)?;
+        let ids: Vec<&str> = ids.iter().map(|id| id.0.as_str()).collect();
+        crate::storage::Storage::for_database(c)?.invalidate_many(&ids)?;
     }
     Ok(())
 }
@@ -299,28 +303,71 @@ pub fn update(
     read: Option<bool>,
     archived: Option<bool>,
 ) -> Result<()> {
-    let _reservation = reserve_write(c, 131_072)?;
+    ensure!(
+        set_state(c, std::slice::from_ref(id), read, archived)? == 1,
+        "Article not found"
+    );
+    Ok(())
+}
+/// Change read and archive state for several articles in one transaction
+/// and one cache-index save. Returns how many live articles were updated.
+fn set_state(
+    c: &Connection,
+    ids: &[ArticleId],
+    read: Option<bool>,
+    archived: Option<bool>,
+) -> Result<usize> {
+    let _reservation = reserve_write(c, 131_072 + ids.len() as u64 * 8192)?;
     if archived == Some(true) {
-        invalidate_cache(c, id)?;
+        invalidate_caches(c, ids)?;
     }
     let tx = c.unchecked_transaction()?;
-    // Archiving leaves read state alone. Reading or archiving finishes an
-    // Up Next article, which frees its place in the queue.
-    ensure!(tx.execute("UPDATE articles SET read_at=CASE WHEN ?3 IS NULL THEN read_at WHEN ?3=1 THEN COALESCE(read_at,now()) ELSE NULL END, archived_at=CASE WHEN ?4 IS NULL THEN archived_at WHEN ?4=1 THEN COALESCE(archived_at,now()) ELSE NULL END, shelf=CASE WHEN shelf='next' AND (?3=1 OR ?4=1) THEN NULL ELSE shelf END WHERE user_id=?1 AND id=?2 AND deleted_at IS NULL",params![OWNER,id.0,read,archived])?==1,"Article not found");
-    if archived == Some(true) && crate::db_compat::is_lean(&tx)? {
-        tx.execute(
-            "UPDATE articles SET html='',logo_url=NULL WHERE user_id=?1 AND id=?2",
-            params![OWNER, id.0],
-        )?;
-        tx.execute("DELETE FROM article_media AS media WHERE user_id=?1 AND article_id=?2 AND NOT EXISTS(SELECT 1 FROM magazine_articles s WHERE s.user_id=?1 AND instr(s.html,media.id)>0)",params![OWNER,id.0])?;
+    let purge = archived == Some(true) && crate::db_compat::is_lean(&tx)?;
+    let mut changed = 0;
+    for id in ids {
+        // Archiving leaves read state alone. Reading or archiving finishes an
+        // Up Next article, which frees its place in the queue.
+        let updated = tx.execute("UPDATE articles SET read_at=CASE WHEN ?3 IS NULL THEN read_at WHEN ?3=1 THEN COALESCE(read_at,now()) ELSE NULL END, archived_at=CASE WHEN ?4 IS NULL THEN archived_at WHEN ?4=1 THEN COALESCE(archived_at,now()) ELSE NULL END, shelf=CASE WHEN shelf='next' AND (?3=1 OR ?4=1) THEN NULL ELSE shelf END, touched_at=now() WHERE user_id=?1 AND id=?2 AND deleted_at IS NULL",params![OWNER,id.0,read,archived])?;
+        changed += updated;
+        if updated == 1 && purge {
+            tx.execute(
+                "UPDATE articles SET html='',logo_url=NULL WHERE user_id=?1 AND id=?2",
+                params![OWNER, id.0],
+            )?;
+            tx.execute("DELETE FROM article_media AS media WHERE user_id=?1 AND article_id=?2 AND NOT EXISTS(SELECT 1 FROM magazine_articles s WHERE s.user_id=?1 AND instr(s.html,media.id)>0)",params![OWNER,id.0])?;
+        }
     }
     tx.commit()?;
+    Ok(changed)
+}
+/// Opening an article counts as touching it for the Inbox sweep.
+pub fn touch(c: &Connection, id: &ArticleId) -> Result<()> {
+    let _reservation = reserve_write(c, 65_536)?;
+    c.execute(
+        "UPDATE articles SET touched_at=now() WHERE user_id=?1 AND id=?2 AND deleted_at IS NULL AND archived_at IS NULL",
+        params![OWNER, id.0],
+    )?;
     Ok(())
+}
+/// Archive Inbox articles nobody has touched for `days` days: not opened,
+/// read, restored or shelved since, and not saved more recently. Up Next and
+/// favorites stay. Archiving keeps read state. Returns how many moved.
+pub fn sweep_inbox(c: &Connection, days: u32) -> Result<usize> {
+    let ids = c
+        .prepare_cached("SELECT id FROM articles WHERE user_id=?1 AND deleted_at IS NULL AND archived_at IS NULL AND shelf IS NOT 'library' AND shelf IS NOT 'next' AND favorited_at IS NULL AND max(saved_at,COALESCE(read_at,''),COALESCE(touched_at,''))<date_add(now(),?2,'days') ORDER BY id")?
+        .query_map(params![OWNER, -f64::from(days)], |r| {
+            Ok(ArticleId(r.get(0)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    set_state(c, &ids, None, Some(true))
 }
 /// Favoriting only stamps `favorited_at`; read, archive and cache stay untouched.
 pub fn favorite(c: &Connection, id: &ArticleId, favorited: bool) -> Result<()> {
     let _reservation = reserve_write(c, 131_072)?;
-    ensure!(c.execute("UPDATE articles SET favorited_at=CASE WHEN ?3 THEN COALESCE(favorited_at,now()) ELSE NULL END WHERE user_id=?1 AND id=?2 AND deleted_at IS NULL",params![OWNER,id.0,favorited])?==1,"Article not found");
+    ensure!(c.execute("UPDATE articles SET favorited_at=CASE WHEN ?3 THEN COALESCE(favorited_at,now()) ELSE NULL END,touched_at=now() WHERE user_id=?1 AND id=?2 AND deleted_at IS NULL",params![OWNER,id.0,favorited])?==1,"Article not found");
     Ok(())
 }
 /// Put an article on a shelf, or back to routing by length with `None`.
@@ -348,7 +395,7 @@ pub fn shelve(
     }
     // Up Next, Quick Hits and Deep Dives are to-read shelves, so an article
     // joins them unarchived; the Library holds archived articles too.
-    ensure!(tx.execute("UPDATE articles SET shelf=?3,archived_at=CASE WHEN ?3 IN ('next','quick','deep') THEN NULL ELSE archived_at END WHERE user_id=?1 AND id=?2 AND deleted_at IS NULL",params![OWNER,id.0,shelf.map(Shelf::as_str)])?==1,"Article not found");
+    ensure!(tx.execute("UPDATE articles SET shelf=?3,archived_at=CASE WHEN ?3 IN ('next','quick','deep') THEN NULL ELSE archived_at END,touched_at=now() WHERE user_id=?1 AND id=?2 AND deleted_at IS NULL",params![OWNER,id.0,shelf.map(Shelf::as_str)])?==1,"Article not found");
     tx.commit()?;
     Ok(())
 }
@@ -767,5 +814,71 @@ AND (?6='all' OR (?6='saved')=EXISTS(SELECT 1 FROM sources s WHERE s.user_id=a.u
             (actual.all, actual.inbox, actual.unread, actual.archive),
             expected
         );
+    }
+
+    #[test]
+    fn inbox_sweep_archives_only_untouched_articles_and_keeps_read_state() {
+        let mut c = connection();
+        let mut add = |name: &str| {
+            let url = format!("https://example.org/{name}");
+            let (id, _) = save(&mut c, &url, ArrivalKind::Web, &url, "x", None, None).unwrap();
+            id
+        };
+        let [
+            stale,
+            fresh,
+            opened,
+            restored,
+            read,
+            next,
+            starred,
+            filed,
+            library,
+        ] = [
+            "stale", "fresh", "opened", "restored", "read", "next", "favorite", "filed", "library",
+        ]
+        .map(&mut add);
+        let old = "2026-01-01T00:00:00.000Z";
+        c.execute(
+            "UPDATE articles SET saved_at=?1 WHERE id<>?2",
+            params![old, fresh.0],
+        )
+        .unwrap();
+        touch(&c, &opened).unwrap();
+        update(&c, &restored, None, Some(true)).unwrap();
+        update(&c, &restored, None, Some(false)).unwrap();
+        c.execute(
+            "UPDATE articles SET read_at=?1 WHERE id=?2",
+            params![old, read.0],
+        )
+        .unwrap();
+        shelve(&mut c, &next, Some(Shelf::UpNext), None).unwrap();
+        favorite(&c, &starred, true).unwrap();
+        shelve(&mut c, &filed, Some(Shelf::DeepDives), None).unwrap();
+        shelve(&mut c, &library, Some(Shelf::Library), None).unwrap();
+        // Actions long ago count as untouched now, except the kept shelves.
+        c.execute(
+            "UPDATE articles SET touched_at=?1 WHERE id IN (?2,?3)",
+            params![old, filed.0, next.0],
+        )
+        .unwrap();
+        assert_eq!(sweep_inbox(&c, 30).unwrap(), 3);
+        let archived = |id: &ArticleId| -> (bool, bool) {
+            c.query_row(
+                "SELECT archived_at IS NOT NULL,read_at IS NOT NULL FROM articles WHERE id=?1",
+                [&id.0],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(archived(&stale), (true, false), "archiving keeps unread");
+        assert_eq!(archived(&read), (true, true));
+        assert_eq!(archived(&filed), (true, false));
+        for kept in [&fresh, &opened, &restored, &next, &starred, &library] {
+            assert!(!archived(kept).0, "{kept:?} stays");
+        }
+        // A restored article gets its full span again.
+        update(&c, &stale, None, Some(false)).unwrap();
+        assert_eq!(sweep_inbox(&c, 21).unwrap(), 0);
     }
 }

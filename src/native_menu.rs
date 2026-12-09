@@ -24,6 +24,8 @@ pub enum Command {
     SelectAll,
     CheckForUpdates,
     ToggleAutomaticUpdates,
+    /// Archive Inbox articles untouched for this many days (0 = never).
+    InboxArchiveDays(u32),
     DisplayPreferencesChanged,
 }
 static QUEUE: Mutex<Vec<Command>> = Mutex::new(Vec::new());
@@ -116,7 +118,7 @@ mod macos {
             fn choose(&self, sender: &NSMenuItem) {
                 let edit_action=match sender.tag(){11=>Some(sel!(cut:)),12=>Some(sel!(copy:)),13=>Some(sel!(paste:)),14=>Some(sel!(selectAll:)),_=>None};
                 if let Some(action)=edit_action{let app=NSApplication::sharedApplication(self.mtm());if let Some(first)=app.keyWindow().and_then(|w|w.firstResponder()){let native:bool=unsafe{msg_send![&first,isKindOfClass:objc2::class!(NSTextView)]};if native{unsafe{app.sendAction_to_from(action,Some(&first),None);}return;}}}
-                let command = match sender.tag() { 0=>Command::Show,1=>Command::Quit,2=>Command::Save,3=>Command::Feed,4=>Command::Inbox,5=>Command::Archive,6=>Command::Feeds,7=>Command::Magazines,8=>Command::WhatsApp,9=>Command::ImportExport,10=>Command::Search,11=>Command::Cut,12=>Command::Copy,13=>Command::Paste,14=>Command::SelectAll,15=>Command::CheckForUpdates,16=>Command::ToggleAutomaticUpdates,17=>Command::Favorites,18=>Command::UpNext,19=>Command::QuickHits,20=>Command::DeepDives,21=>Command::Library,_=>return };
+                let command = match sender.tag() { 0=>Command::Show,1=>Command::Quit,2=>Command::Save,3=>Command::Feed,4=>Command::Inbox,5=>Command::Archive,6=>Command::Feeds,7=>Command::Magazines,8=>Command::WhatsApp,9=>Command::ImportExport,10=>Command::Search,11=>Command::Cut,12=>Command::Copy,13=>Command::Paste,14=>Command::SelectAll,15=>Command::CheckForUpdates,16=>Command::ToggleAutomaticUpdates,17=>Command::Favorites,18=>Command::UpNext,19=>Command::QuickHits,20=>Command::DeepDives,21=>Command::Library,tag=>match inbox_archive_tags().find(|&(t,_)|t==tag){Some((_,days))=>Command::InboxArchiveDays(days),None=>return} };
                 push(command);
             }
         }
@@ -131,6 +133,34 @@ mod macos {
     }
     const UPDATES_TAG: isize = 15;
     const AUTOMATIC_UPDATES_TAG: isize = 16;
+    const INBOX_ARCHIVE_TAG: isize = 25;
+    /// Menu tags of the Inbox auto-archive choices and their days.
+    fn inbox_archive_tags() -> impl Iterator<Item = (isize, u32)> {
+        (22..).zip(crate::settings::INBOX_ARCHIVE_DAYS)
+    }
+    /// Check the Inbox auto-archive choice that matches `days`.
+    pub fn set_inbox_archive_days(days: u32) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let Some(menu) = NSApplication::sharedApplication(mtm)
+            .mainMenu()
+            .and_then(|bar| bar.itemAtIndex(0))
+            .and_then(|item| item.submenu())
+            .and_then(|menu| menu.itemWithTag(INBOX_ARCHIVE_TAG))
+            .and_then(|item| item.submenu())
+        else {
+            return;
+        };
+        for (tag, choice) in inbox_archive_tags() {
+            if let Some(item) = menu.itemWithTag(tag) {
+                let state: isize = (choice == days).into();
+                unsafe {
+                    let _: () = msg_send![&item, setState: state];
+                }
+            }
+        }
+    }
     pub fn set_automatic_updates(on: bool) {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
@@ -288,6 +318,33 @@ mod macos {
                     app_menu.insertItem_atIndex(&item, index as isize + 1);
                 }
                 app_menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), 3);
+                let archive = NSMenu::new(mtm);
+                archive.setAutoenablesItems(false);
+                for (tag, days) in inbox_archive_tags() {
+                    let label = match days {
+                        0 => "Never".to_owned(),
+                        days => format!("After {days} Days"),
+                    };
+                    let item = unsafe {
+                        NSMenuItem::initWithTitle_action_keyEquivalent(
+                            NSMenuItem::alloc(mtm),
+                            &NSString::from_str(&label),
+                            Some(sel!(choose:)),
+                            &NSString::from_str(""),
+                        )
+                    };
+                    item.setTag(tag);
+                    unsafe {
+                        item.setTarget(Some(&handler));
+                    }
+                    archive.addItem(&item);
+                }
+                let item = NSMenuItem::new(mtm);
+                item.setTitle(&NSString::from_str("Archive Untouched Inbox Articles"));
+                item.setTag(INBOX_ARCHIVE_TAG);
+                item.setSubmenu(Some(&archive));
+                app_menu.insertItem_atIndex(&item, 4);
+                app_menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), 5);
             }
             app.setMainMenu(Some(&bar));
             if let Some(delegate) = app.delegate() {
@@ -331,10 +388,15 @@ mod macos {
 mod macos {
     pub fn install() {}
     pub fn set_automatic_updates(_: bool) {}
+    pub fn set_inbox_archive_days(_: u32) {}
 }
 /// Show whether launch update checks are on as the menu item's checkmark.
 pub fn set_automatic_updates(on: bool) {
     macos::set_automatic_updates(on);
+}
+/// Check the Inbox auto-archive choice in the menu.
+pub fn set_inbox_archive_days(days: u32) {
+    macos::set_inbox_archive_days(days);
 }
 
 pub fn clipboard_text() -> Option<String> {

@@ -42,6 +42,8 @@ enum UpdateState {
 }
 /// How soon a reload that found the database queue full is tried again.
 const RELOAD_RETRY: std::time::Duration = std::time::Duration::from_millis(200);
+/// How often a running app sweeps the Inbox; the setting counts whole days.
+const INBOX_SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3600);
 
 enum ReloadStep {
     List,
@@ -141,6 +143,8 @@ pub struct App {
     update: UpdateState,
     update_tx: crate::updater::Sender,
     update_events: std::sync::mpsc::Receiver<crate::updater::Event>,
+    /// When the Inbox was last swept for untouched articles this session.
+    inbox_swept: Option<std::time::Instant>,
 }
 impl App {
     pub fn new(
@@ -269,8 +273,10 @@ impl App {
             update: UpdateState::Idle,
             update_tx,
             update_events,
+            inbox_swept: None,
         };
         crate::native_menu::set_automatic_updates(app.settings.check_for_updates_on_launch);
+        crate::native_menu::set_inbox_archive_days(app.settings.inbox_archive_days);
         if !app.offline
             && app
                 .settings
@@ -280,6 +286,20 @@ impl App {
         }
         app.refresh();
         app
+    }
+    /// Archive untouched Inbox articles at launch and then at most hourly,
+    /// whenever the app is already handling events (no timer of its own).
+    fn sweep_inbox_when_due(&mut self) {
+        let days = self.settings.inbox_archive_days;
+        if days == 0
+            || self
+                .inbox_swept
+                .is_some_and(|at| at.elapsed() < INBOX_SWEEP_INTERVAL)
+        {
+            return;
+        }
+        self.inbox_swept = Some(std::time::Instant::now());
+        self.send(Command::SweepInbox(days));
     }
     /// The list scope of the current view; non-list views keep the Inbox query.
     fn scope(&self) -> Scope {
@@ -322,6 +342,7 @@ impl App {
                 | Command::RemoveLocalCopy(_)
                 | Command::FetchedMetadata(_)
                 | Command::Summary
+                | Command::SweepInbox(_)
                 | Command::Pdf(_)
                 | Command::Imports
                 | Command::Export { .. }
@@ -1308,6 +1329,15 @@ impl eframe::App for App {
                     }
                     continue;
                 }
+                M::InboxArchiveDays(days) => {
+                    self.settings.inbox_archive_days = days;
+                    crate::native_menu::set_inbox_archive_days(days);
+                    if let Err(error) = self.settings.save(&self.dirs.settings()) {
+                        self.error = error.to_string();
+                    }
+                    self.inbox_swept = None;
+                    continue;
+                }
                 M::DisplayPreferencesChanged => {
                     ctx.all_styles_mut(|style| {
                         style.animation_time = if crate::native_menu::reduce_motion() {
@@ -1321,6 +1351,7 @@ impl eframe::App for App {
             };
             self.apply(action, ctx);
         }
+        self.sweep_inbox_when_due();
         self.events(ctx);
         if let Some(rect) = ctx.input(|i| i.viewport().inner_rect) {
             self.settings.window_size = [rect.width(), rect.height()];
