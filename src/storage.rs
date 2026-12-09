@@ -667,27 +667,36 @@ impl Storage {
         self.save_index(&index)
     }
     pub fn invalidate(&self, article_id: &str) -> Result<u64> {
+        Ok(self.invalidate_many(&[article_id])?[0])
+    }
+    /// Invalidate several entries under one lock and one index save, so
+    /// archiving a batch costs one durable write rather than one per article.
+    pub fn invalidate_many(&self, article_ids: &[&str]) -> Result<Vec<u64>> {
         let _guard = self.lock()?;
         let mut index = self.read_index()?;
-        self.remove_entry(&mut index, article_id)?;
-        let next = index
-            .generation(article_id)
-            .checked_add(1)
-            .context("Cache generation overflow")?;
-        index.generations.insert(article_id.to_owned(), next);
-        // Generations only fence downloads that began before an invalidation.
-        // Folding them into one floor at or above every one of them keeps the
-        // index bounded; at worst an unrelated in-flight download is not cached.
-        if index.generations.len() > GENERATION_LIMIT {
-            index.floor = index
-                .generations
-                .values()
-                .copied()
-                .fold(index.floor, u64::max);
-            index.generations.clear();
+        let mut generations = Vec::with_capacity(article_ids.len());
+        for &article_id in article_ids {
+            self.remove_entry(&mut index, article_id)?;
+            let next = index
+                .generation(article_id)
+                .checked_add(1)
+                .context("Cache generation overflow")?;
+            index.generations.insert(article_id.to_owned(), next);
+            generations.push(next);
+            // Generations only fence downloads that began before an invalidation.
+            // Folding them into one floor at or above every one of them keeps the
+            // index bounded; at worst an unrelated in-flight download is not cached.
+            if index.generations.len() > GENERATION_LIMIT {
+                index.floor = index
+                    .generations
+                    .values()
+                    .copied()
+                    .fold(index.floor, u64::max);
+                index.generations.clear();
+            }
         }
         self.save_index(&index)?;
-        Ok(next)
+        Ok(generations)
     }
     pub fn cache_get(&self, article_id: &str) -> Result<Option<CachedArticle>> {
         Ok(self.cache_get_many(&[article_id])?.pop().flatten())

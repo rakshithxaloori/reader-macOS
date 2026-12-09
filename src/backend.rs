@@ -93,6 +93,8 @@ pub enum Command {
     },
     /// Open one random unread article from the Archive or the Library.
     Serendipity,
+    /// Archive Inbox articles untouched for this many days.
+    SweepInbox(u32),
     Delete(Vec<ArticleId>),
     DeleteMatching {
         query: Query,
@@ -297,6 +299,9 @@ impl Backend {
                             id,
                             message: "Reader queue is full. Retry the article.".into(),
                         });
+                        ctx.request_repaint();
+                    } else if let Err(e) = library::touch(&c, &id) {
+                        let _ = tx.send(Event::Error(format!("{e:#}")));
                         ctx.request_repaint();
                     }
                     continue;
@@ -588,6 +593,20 @@ fn dispatch(c: &mut rusqlite::Connection, cmd: Command) -> anyhow::Result<Vec<Ev
         Command::Shelve { id, shelf, replace } => {
             library::shelve(c, &id, shelf, replace.as_ref())?;
             Event::Changed
+        }
+        Command::SweepInbox(days) => {
+            let n = library::sweep_inbox(c, days)?;
+            if n == 0 {
+                return Ok(vec![]);
+            }
+            let articles = if n == 1 { "article" } else { "articles" };
+            return Ok(vec![
+                Event::Changed,
+                Event::Notice(format!(
+                    "Archived {} Inbox {articles} untouched for {days} days",
+                    count_label(n as u64)
+                )),
+            ]);
         }
         Command::Serendipity => match library::serendipity(c)? {
             Some(id) => Event::Open(id),

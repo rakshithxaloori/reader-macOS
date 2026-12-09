@@ -676,8 +676,10 @@ fn apply_item(tx: &Transaction<'_>, format: &str, item: &Item) -> Result<(String
                 .map(|r| r.0.clone())
                 .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
             let added = old.is_none();
+            // Arriving here counts as activity, so the Inbox sweep gives an
+            // old imported article its full span before archiving it.
             if old.is_none() {
-                tx.execute("INSERT INTO articles(id,user_id,url,title,author,site,html,excerpt,word_count,status,saved_at,published_at,read_at,archived_at,favorited_at,shelf) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,COALESCE(?11,now()),?12,CASE WHEN ?13 THEN COALESCE(?14,?11,now()) ELSE NULL END,CASE WHEN ?15 THEN COALESCE(?16,?11,now()) ELSE NULL END,?17,?18)",params![id,OWNER,a.url,a.title,a.author,a.site,html,excerpt,words,if words>0 || lean {a.status.as_str()}else{"pending"},a.saved_at,a.published_at,a.read,a.read_at,a.archived,a.archived_at,a.favorited_at,a.shelf.map(crate::domain::Shelf::as_str)])?;
+                tx.execute("INSERT INTO articles(id,user_id,url,title,author,site,html,excerpt,word_count,status,saved_at,published_at,read_at,archived_at,favorited_at,shelf,touched_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,COALESCE(?11,now()),?12,CASE WHEN ?13 THEN COALESCE(?14,?11,now()) ELSE NULL END,CASE WHEN ?15 THEN COALESCE(?16,?11,now()) ELSE NULL END,?17,?18,now())",params![id,OWNER,a.url,a.title,a.author,a.site,html,excerpt,words,if words>0 || lean {a.status.as_str()}else{"pending"},a.saved_at,a.published_at,a.read,a.read_at,a.archived,a.archived_at,a.favorited_at,a.shelf.map(crate::domain::Shelf::as_str)])?;
                 if words == 0 {
                     library::enqueue(tx, "article", &id)?;
                 }
