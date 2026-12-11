@@ -28,6 +28,8 @@ enum Dialog {
     },
     /// Add the article to a full Up Next by taking one of the queue off it.
     SwapUpNext(ArticleId),
+    /// The phone link and its QR code.
+    Phone,
 }
 /// Where an update stands. A silent launch check stays `Idle` until it finds one.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -145,6 +147,9 @@ pub struct App {
     update_events: std::sync::mpsc::Receiver<crate::updater::Event>,
     /// When the Inbox was last swept for untouched articles this session.
     inbox_swept: Option<std::time::Instant>,
+    /// Read on iPhone, while it serves.
+    phone_server: Option<crate::phone::Server>,
+    phone_qr: Option<egui::TextureHandle>,
 }
 impl App {
     pub fn new(
@@ -274,9 +279,15 @@ impl App {
             update_tx,
             update_events,
             inbox_swept: None,
+            phone_server: None,
+            phone_qr: None,
         };
         crate::native_menu::set_automatic_updates(app.settings.check_for_updates_on_launch);
         crate::native_menu::set_inbox_archive_days(app.settings.inbox_archive_days);
+        if app.settings.phone_server {
+            app.serve_phone(false);
+        }
+        crate::native_menu::set_phone(app.phone_server.is_some(), app.settings.phone_keep_awake);
         if !app.offline
             && app
                 .settings
@@ -300,6 +311,35 @@ impl App {
         }
         self.inbox_swept = Some(std::time::Instant::now());
         self.send(Command::SweepInbox(days));
+    }
+    /// Start Read on iPhone, making its key on first use, and show the link
+    /// when the person asked for it.
+    fn serve_phone(&mut self, show: bool) {
+        if self.settings.phone_key.is_empty() {
+            self.settings.phone_key = crate::phone::new_key();
+        }
+        match crate::phone::Server::start(
+            self.dirs.database(),
+            self.offline,
+            self.settings.phone_key.clone(),
+            self.settings.phone_keep_awake,
+            self.repaint.clone(),
+        ) {
+            Ok(server) => {
+                self.phone_server = Some(server);
+                self.settings.phone_server = true;
+                if show {
+                    self.dialog = Some(Dialog::Phone);
+                }
+            }
+            Err(error) => {
+                self.settings.phone_server = false;
+                self.error = format!("Read on iPhone could not start: {error:#}");
+            }
+        }
+        if let Err(error) = self.settings.save(&self.dirs.settings()) {
+            self.error = error.to_string();
+        }
     }
     /// The list scope of the current view; non-list views keep the Inbox query.
     fn scope(&self) -> Scope {
@@ -1134,32 +1174,8 @@ impl App {
         self.qr_payload = self.whatsapp_view.qr.clone();
         self.qr = None;
         if let Some(payload) = &self.qr_payload {
-            match qrcode::QrCode::new(payload) {
-                Ok(code) => {
-                    let w = code.width();
-                    let scale = 4;
-                    let quiet = 4;
-                    let size = (w + quiet * 2) * scale;
-                    let mut pixels = vec![egui::Color32::WHITE; size * size];
-                    for y in 0..w {
-                        for x in 0..w {
-                            if code[(x, y)] == qrcode::Color::Dark {
-                                for yy in 0..scale {
-                                    for xx in 0..scale {
-                                        pixels[((y + quiet) * scale + yy) * size
-                                            + (x + quiet) * scale
-                                            + xx] = egui::Color32::BLACK;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    self.qr = Some(ctx.load_texture(
-                        "native-pairing",
-                        egui::ColorImage::new([size, size], pixels),
-                        egui::TextureOptions::NEAREST,
-                    ));
-                }
+            match qr_texture(ctx, "native-pairing", payload) {
+                Ok(texture) => self.qr = Some(texture),
                 Err(e) => self.error = format!("QR code could not be rendered: {e}"),
             }
         }
@@ -1188,6 +1204,17 @@ impl App {
             _ => String::new(),
         };
         let queue: Vec<String> = self.up_next.iter().map(|(_, t)| t.clone()).collect();
+        let phone_message = if matches!(dialog, Dialog::Phone) {
+            let [wifi, tailscale] = crate::phone::links(&self.settings.phone_key);
+            if self.phone_qr.is_none() {
+                self.phone_qr = qr_texture(ctx, "phone-link", &wifi).ok();
+            }
+            format!(
+                "Scan with the iPhone camera, then in Safari tap Share, Add to Home Screen.\n\nOn the same Wi-Fi:\n{wifi}\n\nAway from home, with Tailscale on both devices:\n{tailscale}\n\nReader must stay open on this Mac, with the lid open. The link is private: anyone with it can read and change your library, so on shared Wi-Fi use Tailscale, which encrypts the connection."
+            )
+        } else {
+            String::new()
+        };
         let kind = match &dialog {
             Dialog::Save => ui::dialog::Kind::SaveLink,
             Dialog::Feed => ui::dialog::Kind::AddFeed,
@@ -1196,6 +1223,10 @@ impl App {
             },
             Dialog::Details { title, message } => ui::dialog::Kind::Details { title, message },
             Dialog::SwapUpNext(_) => ui::dialog::Kind::SwapUpNext { queue: &queue },
+            Dialog::Phone => ui::dialog::Kind::Phone {
+                message: &phone_message,
+                qr: self.phone_qr.as_ref(),
+            },
         };
         match ui::dialog::draw(ctx, kind, &mut self.dialog_input) {
             Some(ui::dialog::Decision::Submit) => {
@@ -1234,7 +1265,7 @@ impl App {
                             replace: Some(replace.clone()),
                         }
                     }
-                    Dialog::Details { .. } => return,
+                    Dialog::Details { .. } | Dialog::Phone => return,
                 };
                 self.send(command);
                 self.dialog = None;
@@ -1253,6 +1284,10 @@ impl App {
 }
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.phone_server.as_ref().is_some_and(|s| s.take_changed()) {
+            self.reload.list = true;
+            self.reload.selected = true;
+        }
         while self.instance.events.try_recv().is_ok() {
             crate::native_menu::activate();
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
@@ -1336,6 +1371,39 @@ impl eframe::App for App {
                         self.error = error.to_string();
                     }
                     self.inbox_swept = None;
+                    continue;
+                }
+                M::PhoneServer => {
+                    if self.phone_server.take().is_some() {
+                        self.settings.phone_server = false;
+                        if let Err(error) = self.settings.save(&self.dirs.settings()) {
+                            self.error = error.to_string();
+                        }
+                    } else {
+                        self.serve_phone(true);
+                    }
+                    crate::native_menu::set_phone(
+                        self.phone_server.is_some(),
+                        self.settings.phone_keep_awake,
+                    );
+                    continue;
+                }
+                M::PhoneKeepAwake => {
+                    let on = !self.settings.phone_keep_awake;
+                    self.settings.phone_keep_awake = on;
+                    if let Some(server) = &mut self.phone_server {
+                        server.set_keep_awake(on);
+                    }
+                    crate::native_menu::set_phone(self.phone_server.is_some(), on);
+                    if let Err(error) = self.settings.save(&self.dirs.settings()) {
+                        self.error = error.to_string();
+                    }
+                    continue;
+                }
+                M::PhoneLink => {
+                    crate::native_menu::activate();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    self.dialog = Some(Dialog::Phone);
                     continue;
                 }
                 M::DisplayPreferencesChanged => {
@@ -1859,6 +1927,35 @@ impl eframe::App for App {
         }
         self.backend.shutdown();
     }
+}
+fn qr_texture(
+    ctx: &egui::Context,
+    name: &str,
+    payload: &str,
+) -> Result<egui::TextureHandle, qrcode::types::QrError> {
+    let code = qrcode::QrCode::new(payload)?;
+    let w = code.width();
+    let scale = 4;
+    let quiet = 4;
+    let size = (w + quiet * 2) * scale;
+    let mut pixels = vec![egui::Color32::WHITE; size * size];
+    for y in 0..w {
+        for x in 0..w {
+            if code[(x, y)] == qrcode::Color::Dark {
+                for yy in 0..scale {
+                    for xx in 0..scale {
+                        pixels[((y + quiet) * scale + yy) * size + (x + quiet) * scale + xx] =
+                            egui::Color32::BLACK;
+                    }
+                }
+            }
+        }
+    }
+    Ok(ctx.load_texture(
+        name,
+        egui::ColorImage::new([size, size], pixels),
+        egui::TextureOptions::NEAREST,
+    ))
 }
 fn feedback_summary(message: &str) -> String {
     let first_line = message.lines().next().unwrap_or(message);

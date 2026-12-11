@@ -509,6 +509,31 @@ fn apply_metadata(article: &mut Article, copy: &extraction::Extraction) {
         article.published_at = copy.published_at.clone();
     }
 }
+/// One article's finished body, without the streamed previews the Mac reader
+/// shows: the phone server's read path, with the same cache and saved copies.
+pub async fn load_body(
+    c: &rusqlite::Connection,
+    offline: bool,
+    id: ArticleId,
+) -> Result<ArticleBody> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(8);
+    LoadContext {
+        c,
+        offline,
+        tx: &tx,
+        ctx: &egui::Context::default(),
+        fetcher: &crate::intake::PublicFetcher,
+    }
+    .load(&Cell::new(0), id, false, false)
+    .await?;
+    rx.try_iter()
+        .filter_map(|event| match event {
+            Event::Body { body, .. } => Some(*body),
+            _ => None,
+        })
+        .last()
+        .ok_or_else(|| anyhow::anyhow!("The article has no readable copy"))
+}
 pub fn spawn(path: PathBuf, offline: bool, tx: SyncSender<Event>, ctx: egui::Context) -> Handle {
     let (commands, mut rx) = tokio::sync::mpsc::channel(16);
     let thread = thread::Builder::new()
