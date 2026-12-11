@@ -33,7 +33,6 @@ pub enum Icon {
     UpNext,
     Bolt,
     Layers,
-    Books,
     Shuffle,
 }
 impl Icon {
@@ -43,7 +42,6 @@ impl Icon {
             Shelf::UpNext => Self::UpNext,
             Shelf::QuickHits => Self::Bolt,
             Shelf::DeepDives => Self::Layers,
-            Shelf::Library => Self::Books,
         }
     }
 }
@@ -289,12 +287,6 @@ pub fn draw(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
             line(&[(12., 3.), (22., 8.), (12., 13.), (2., 8.), (12., 3.)]);
             line(&[(2., 12.5), (12., 17.5), (22., 12.5)]);
             line(&[(2., 17.), (12., 22.), (22., 17.)]);
-        }
-        Icon::Books => {
-            line(&[(3., 4.), (7., 4.), (7., 20.), (3., 20.), (3., 4.)]);
-            line(&[(7., 7.), (11., 7.), (11., 20.), (7., 20.)]);
-            line(&[(13., 6.), (17., 5.), (21., 19.), (17., 20.), (13., 6.)]);
-            line(&[(2., 21.5), (22., 21.5)]);
         }
         Icon::Shuffle => {
             line(&[(3., 7.), (8., 7.), (16., 17.), (21., 17.)]);

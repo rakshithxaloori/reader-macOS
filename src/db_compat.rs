@@ -167,6 +167,16 @@ pub fn initialize(connection: &Connection) -> anyhow::Result<()> {
     if !touched {
         transaction.execute_batch("ALTER TABLE articles ADD COLUMN touched_at TEXT; INSERT INTO native_schema_migrations(version) VALUES(5);")?;
     }
+    // Native migration 6: the Library shelf is gone. Its articles move to the
+    // Archive, keeping their read state, so Serendipity still finds them.
+    let no_library: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM native_schema_migrations WHERE version=6)",
+        [],
+        |row| row.get(0),
+    )?;
+    if !no_library {
+        transaction.execute_batch("UPDATE articles SET archived_at=COALESCE(archived_at,now()),shelf=NULL WHERE shelf='library'; INSERT INTO native_schema_migrations(version) VALUES(6);")?;
+    }
     transaction.commit()?;
     if is_lean(connection)? {
         configure_lean(connection)?;

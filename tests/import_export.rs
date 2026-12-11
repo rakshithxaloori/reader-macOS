@@ -63,7 +63,7 @@ fn portable_import_keeps_favorites_and_shelves() {
     let mut c = db();
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("favorites.json");
-    let input = json!({"format":"reading-list-v1","articles":[{"url":"https://example.com/fav","title":"Kept","status":"pending","archived_at":"2026-01-02T00:00:00Z","favorited_at":"2026-01-01T00:00:00Z","shelf":"library"},{"url":"https://example.com/plain","title":"Plain","status":"pending","shelf":"unknown"}]});
+    let input = json!({"format":"reading-list-v1","articles":[{"url":"https://example.com/fav","title":"Kept","status":"pending","favorited_at":"2026-01-01T00:00:00Z","shelf":"library"},{"url":"https://example.com/plain","title":"Plain","status":"pending","shelf":"unknown"}]});
     std::fs::write(&path, serde_json::to_vec(&input).unwrap()).unwrap();
     let run = imports::stage(&mut c, &path).unwrap();
     imports::start(&mut c, &run, false).unwrap();
@@ -76,7 +76,8 @@ fn portable_import_keeps_favorites_and_shelves() {
         favorites[0].favorited_at.as_deref(),
         Some("2026-01-01T00:00:00.000Z")
     );
-    assert_eq!(favorites[0].shelf, Some(Shelf::Library));
+    // The old Library shelf imports into the Archive.
+    assert_eq!(favorites[0].shelf, None);
     let inbox = library::articles(&c, &Query::for_scope(Scope::Inbox), 0).unwrap();
     assert_eq!((inbox.len(), inbox[0].shelf), (1, None));
 }

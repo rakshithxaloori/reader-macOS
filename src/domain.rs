@@ -30,15 +30,11 @@ pub enum Scope {
     UpNext,
     QuickHits,
     DeepDives,
-    Library,
 }
 impl Scope {
     /// Lists that show every article whatever its read state.
     pub fn ignores_read(self) -> bool {
-        matches!(
-            self,
-            Self::Favorites | Self::Archive | Self::UpNext | Self::Library
-        )
+        matches!(self, Self::Favorites | Self::Archive | Self::UpNext)
     }
     /// Only the Inbox has the Unread / Read switch. Quick Hits and Deep
     /// Dives are to-read lists: they show unread articles only.
@@ -54,15 +50,9 @@ pub enum Shelf {
     UpNext,
     QuickHits,
     DeepDives,
-    Library,
 }
 impl Shelf {
-    pub const ALL: [Self; 4] = [
-        Self::UpNext,
-        Self::QuickHits,
-        Self::DeepDives,
-        Self::Library,
-    ];
+    pub const ALL: [Self; 3] = [Self::UpNext, Self::QuickHits, Self::DeepDives];
     /// Up Next is a short active queue: adding to a full one means finishing
     /// or removing an article first.
     pub const UP_NEXT_LIMIT: u32 = 7;
@@ -71,7 +61,6 @@ impl Shelf {
             Self::UpNext => "next",
             Self::QuickHits => "quick",
             Self::DeepDives => "deep",
-            Self::Library => "library",
         }
     }
     pub fn parse(v: &str) -> Option<Self> {
@@ -82,7 +71,6 @@ impl Shelf {
             Self::UpNext => "Up Next",
             Self::QuickHits => "Quick Hits",
             Self::DeepDives => "Deep Dives",
-            Self::Library => "Library",
         }
     }
 }
@@ -232,8 +220,8 @@ pub struct Article {
     pub archived_at: Option<String>,
     #[serde(default)]
     pub favorited_at: Option<String>,
-    /// The shelf it sits on: chosen, or routed by length. None when archived
-    /// outside the Library, or when its length is still unknown.
+    /// The shelf it sits on: chosen, or routed by length. None when archived,
+    /// or when its length is still unknown.
     #[serde(default)]
     pub shelf: Option<Shelf>,
     pub deliberate: bool,

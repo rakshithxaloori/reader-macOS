@@ -1311,7 +1311,6 @@ impl eframe::App for App {
                 M::UpNext => Action::Navigate(View::UpNext),
                 M::QuickHits => Action::Navigate(View::QuickHits),
                 M::DeepDives => Action::Navigate(View::DeepDives),
-                M::Library => Action::Navigate(View::Library),
                 M::Feeds => Action::Navigate(View::Feeds),
                 M::Magazines => Action::Navigate(View::Magazines),
                 M::WhatsApp => Action::Navigate(View::WhatsApp),

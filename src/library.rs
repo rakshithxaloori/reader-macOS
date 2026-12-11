@@ -21,9 +21,7 @@ impl Filter {
             filter.sql.push_str(&match q.scope {
                 Scope::Archive => " AND a.archived_at IS NOT NULL".into(),
                 Scope::Favorites => " AND a.favorited_at IS NOT NULL".into(),
-                // The Library is reference, not a to-do list: it leaves the Inbox.
-                Scope::Inbox => " AND a.archived_at IS NULL AND a.shelf IS NOT 'library'".into(),
-                Scope::Library => " AND a.shelf='library'".into(),
+                Scope::Inbox => " AND a.archived_at IS NULL".into(),
                 Scope::UpNext => format!(" AND a.archived_at IS NULL AND {ROUTE}='next'"),
                 Scope::QuickHits => format!(" AND a.archived_at IS NULL AND {ROUTE}='quick'"),
                 Scope::DeepDives => format!(" AND a.archived_at IS NULL AND {ROUTE}='deep'"),
@@ -78,7 +76,7 @@ EXISTS(SELECT 1 FROM sources s WHERE s.user_id=a.user_id AND s.article_id=a.id A
 EXISTS(SELECT 1 FROM magazine_exclusions e WHERE e.user_id=a.user_id AND e.article_id=a.id),
 (SELECT count(*) FROM magazine_articles s JOIN magazines m ON m.id=s.magazine_id WHERE s.user_id=a.user_id AND s.article_id=a.id AND m.finalized_at IS NOT NULL),
 (SELECT count(*) FROM magazine_articles s JOIN magazines m ON m.id=s.magazine_id WHERE s.user_id=a.user_id AND s.article_id=a.id AND m.finalized_at IS NULL),a.logo_url,a.favorited_at,
-CASE WHEN a.shelf='library' THEN 'library' WHEN a.archived_at IS NULL THEN ", route!(), " END");
+CASE WHEN a.archived_at IS NULL THEN ", route!(), " END");
 /// Reserve write amplification before a durable mutation. In-memory synthetic
 /// databases have no managed disk files; file-backed lean databases share one owner.
 pub fn reserve_write(c: &Connection, bytes: u64) -> Result<Option<crate::storage::Reservation>> {
@@ -354,7 +352,7 @@ pub fn touch(c: &Connection, id: &ArticleId) -> Result<()> {
 /// favorites stay. Archiving keeps read state. Returns how many moved.
 pub fn sweep_inbox(c: &Connection, days: u32) -> Result<usize> {
     let ids = c
-        .prepare_cached("SELECT id FROM articles WHERE user_id=?1 AND deleted_at IS NULL AND archived_at IS NULL AND shelf IS NOT 'library' AND shelf IS NOT 'next' AND favorited_at IS NULL AND max(saved_at,COALESCE(read_at,''),COALESCE(touched_at,''))<date_add(now(),?2,'days') ORDER BY id")?
+        .prepare_cached("SELECT id FROM articles WHERE user_id=?1 AND deleted_at IS NULL AND archived_at IS NULL AND shelf IS NOT 'next' AND favorited_at IS NULL AND max(saved_at,COALESCE(read_at,''),COALESCE(touched_at,''))<date_add(now(),?2,'days') ORDER BY id")?
         .query_map(params![OWNER, -f64::from(days)], |r| {
             Ok(ArticleId(r.get(0)?))
         })?
@@ -405,9 +403,9 @@ pub fn up_next(c: &Connection) -> Result<Vec<(ArticleId, String)>> {
         .query_map([OWNER], |r| Ok((ArticleId(r.get(0)?), r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?)
 }
-/// One random unread article from the Archive or the Library, if any.
+/// One random unread article from the Archive, if any.
 pub fn serendipity(c: &Connection) -> Result<Option<ArticleId>> {
-    Ok(c.query_row("SELECT id FROM articles WHERE user_id=?1 AND deleted_at IS NULL AND read_at IS NULL AND (archived_at IS NOT NULL OR shelf='library') ORDER BY random() LIMIT 1", [OWNER], |r| r.get(0)).optional()?.map(ArticleId))
+    Ok(c.query_row("SELECT id FROM articles WHERE user_id=?1 AND deleted_at IS NULL AND read_at IS NULL AND archived_at IS NOT NULL ORDER BY random() LIMIT 1", [OWNER], |r| r.get(0)).optional()?.map(ArticleId))
 }
 pub fn delete(c: &mut Connection, ids: &[ArticleId]) -> Result<usize> {
     let _reservation = reserve_write(c, 131_072 + ids.len() as u64 * 8192)?;
@@ -693,9 +691,9 @@ mod presentation_tests {
     /// The filter as it was when every clause took a bound parameter; built
     /// filters must select exactly the same rows in the same order.
     const PARAMETER_FILTER: &str = "a.user_id=?1 AND a.deleted_at IS NULL
-AND (?7<>'' OR CASE ?2 WHEN 'archive' THEN a.archived_at IS NOT NULL WHEN 'favorites' THEN a.favorited_at IS NOT NULL WHEN 'library' THEN a.shelf='library' WHEN 'active' THEN a.archived_at IS NULL AND a.shelf IS NOT 'library'
+AND (?7<>'' OR CASE ?2 WHEN 'archive' THEN a.archived_at IS NOT NULL WHEN 'favorites' THEN a.favorited_at IS NOT NULL WHEN 'active' THEN a.archived_at IS NULL
   ELSE a.archived_at IS NULL AND COALESCE(a.shelf,CASE WHEN a.word_count>2500 OR a.pdf_pages>=5 THEN 'deep' WHEN a.word_count>0 THEN 'quick' END)=?2 END)
-AND (?7<>'' OR ?2 IN ('favorites','archive','next','library') OR CASE WHEN ?3='unread' OR ?2 IN ('quick','deep') THEN a.read_at IS NULL ELSE a.read_at IS NOT NULL END)
+AND (?7<>'' OR ?2 IN ('favorites','archive','next') OR CASE WHEN ?3='unread' OR ?2 IN ('quick','deep') THEN a.read_at IS NULL ELSE a.read_at IS NOT NULL END)
 AND (?7='' OR EXISTS(SELECT 1 FROM sources f WHERE f.user_id=a.user_id AND f.article_id=a.id AND f.kind='rss' AND substr(f.source_key,1,length(?7)+1)=?7||':'))
 AND (?4='' OR instr(lower(a.title || ' ' || coalesce(a.author,'') || ' ' || a.url || ' ' || a.site || ' ' || a.excerpt),lower(?4))>0)
 AND (?5='' OR publication_hostname(a.url)=?5)
@@ -736,7 +734,7 @@ AND (?6='all' OR (?6='saved')=EXISTS(SELECT 1 FROM sources s WHERE s.user_id=a.u
                 )
                 .unwrap();
             }
-            c.execute("UPDATE articles SET saved_at=?2,read_at=CASE WHEN ?3%3=0 THEN now() END,archived_at=CASE WHEN ?3%5<2 THEN now() END,favorited_at=CASE WHEN ?3%7=0 THEN now() END,deleted_at=CASE WHEN ?3%11=0 THEN now() END,author=CASE WHEN ?3%2=0 THEN 'Writer' END,word_count=CASE WHEN ?3%10=3 THEN 3000 ELSE ?3%13 END,shelf=CASE ?3%6 WHEN 0 THEN 'next' WHEN 1 THEN 'library' WHEN 2 THEN 'deep' END,pdf_pages=CASE WHEN ?3%8=5 THEN 6 END,site=CASE WHEN ?3%4=0 THEN '' ELSE 'Site' END WHERE id=?1", params![id.0, format!("2026-01-{:02}", 1 + i % 20), i as i64]).unwrap();
+            c.execute("UPDATE articles SET saved_at=?2,read_at=CASE WHEN ?3%3=0 THEN now() END,archived_at=CASE WHEN ?3%5<2 THEN now() END,favorited_at=CASE WHEN ?3%7=0 THEN now() END,deleted_at=CASE WHEN ?3%11=0 THEN now() END,author=CASE WHEN ?3%2=0 THEN 'Writer' END,word_count=CASE WHEN ?3%10=3 THEN 3000 ELSE ?3%13 END,shelf=CASE ?3%6 WHEN 0 THEN 'next' WHEN 2 THEN 'deep' END,pdf_pages=CASE WHEN ?3%8=5 THEN 6 END,site=CASE WHEN ?3%4=0 THEN '' ELSE 'Site' END WHERE id=?1", params![id.0, format!("2026-01-{:02}", 1 + i % 20), i as i64]).unwrap();
         }
         let mut checked = 0;
         for scope in [
@@ -746,7 +744,6 @@ AND (?6='all' OR (?6='saved')=EXISTS(SELECT 1 FROM sources s WHERE s.user_id=a.u
             Scope::UpNext,
             Scope::QuickHits,
             Scope::DeepDives,
-            Scope::Library,
         ] {
             for read in [ReadFilter::Unread, ReadFilter::Read] {
                 for origin in [Origin::All, Origin::Saved, Origin::Rss] {
@@ -772,7 +769,6 @@ AND (?6='all' OR (?6='saved')=EXISTS(SELECT 1 FROM sources s WHERE s.user_id=a.u
                                     Scope::UpNext => "next",
                                     Scope::QuickHits => "quick",
                                     Scope::DeepDives => "deep",
-                                    Scope::Library => "library",
                                 },
                                 if read == ReadFilter::Read {
                                     "read"
@@ -824,18 +820,8 @@ AND (?6='all' OR (?6='saved')=EXISTS(SELECT 1 FROM sources s WHERE s.user_id=a.u
             let (id, _) = save(&mut c, &url, ArrivalKind::Web, &url, "x", None, None).unwrap();
             id
         };
-        let [
-            stale,
-            fresh,
-            opened,
-            restored,
-            read,
-            next,
-            starred,
-            filed,
-            library,
-        ] = [
-            "stale", "fresh", "opened", "restored", "read", "next", "favorite", "filed", "library",
+        let [stale, fresh, opened, restored, read, next, starred, filed] = [
+            "stale", "fresh", "opened", "restored", "read", "next", "favorite", "filed",
         ]
         .map(&mut add);
         let old = "2026-01-01T00:00:00.000Z";
@@ -855,7 +841,6 @@ AND (?6='all' OR (?6='saved')=EXISTS(SELECT 1 FROM sources s WHERE s.user_id=a.u
         shelve(&mut c, &next, Some(Shelf::UpNext), None).unwrap();
         favorite(&c, &starred, true).unwrap();
         shelve(&mut c, &filed, Some(Shelf::DeepDives), None).unwrap();
-        shelve(&mut c, &library, Some(Shelf::Library), None).unwrap();
         // Actions long ago count as untouched now, except the kept shelves.
         c.execute(
             "UPDATE articles SET touched_at=?1 WHERE id IN (?2,?3)",
@@ -874,7 +859,7 @@ AND (?6='all' OR (?6='saved')=EXISTS(SELECT 1 FROM sources s WHERE s.user_id=a.u
         assert_eq!(archived(&stale), (true, false), "archiving keeps unread");
         assert_eq!(archived(&read), (true, true));
         assert_eq!(archived(&filed), (true, false));
-        for kept in [&fresh, &opened, &restored, &next, &starred, &library] {
+        for kept in [&fresh, &opened, &restored, &next, &starred] {
             assert!(!archived(kept).0, "{kept:?} stays");
         }
         // A restored article gets its full span again.

@@ -365,12 +365,11 @@ fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
-const SCOPES: [(&str, &str, Scope); 7] = [
+const SCOPES: [(&str, &str, Scope); 6] = [
     ("inbox", "Inbox", Scope::Inbox),
     ("next", "Up Next", Scope::UpNext),
     ("quick", "Quick Hits", Scope::QuickHits),
     ("deep", "Deep Dives", Scope::DeepDives),
-    ("library", "Library", Scope::Library),
     ("favorites", "Favorites", Scope::Favorites),
     ("archive", "Archive", Scope::Archive),
 ];

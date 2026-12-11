@@ -392,15 +392,14 @@ fn library_state_machine_matches_model() {
                             Some(Shelf::UpNext),
                             Some(Shelf::QuickHits),
                             Some(Shelf::DeepDives),
-                            Some(Shelf::Library),
-                        ][rng.below(5)];
+                        ][rng.below(4)];
                         let result = library::shelve(&mut c, id, shelf, None);
                         if m.deleted {
                             assert!(result.is_err());
                         } else {
                             result.unwrap();
                             m.shelf = shelf.map(Shelf::as_str);
-                            if shelf.is_some_and(|s| s != Shelf::Library) {
+                            if shelf.is_some() {
                                 m.archived = false;
                             }
                         }
@@ -475,24 +474,16 @@ fn library_state_machine_matches_model() {
                 counts.unread as usize,
                 live.iter().filter(|(_, m)| !m.archived && !m.read).count()
             );
-            // The Inbox lists agree with the model; the Library leaves the Inbox.
+            // The Inbox lists agree with the model.
             let inbox = |read: bool| {
                 live.iter()
-                    .filter(|(_, m)| !m.archived && m.read == read && m.shelf != Some("library"))
+                    .filter(|(_, m)| !m.archived && m.read == read)
                     .count() as u32
             };
             let mut q = Query::for_scope(Scope::Inbox);
             assert_eq!(library::matching_count(&c, &q).unwrap(), inbox(false));
             q.read = ReadFilter::Read;
             assert_eq!(library::matching_count(&c, &q).unwrap(), inbox(true));
-            let library_count = live
-                .iter()
-                .filter(|(_, m)| m.shelf == Some("library"))
-                .count() as u32;
-            assert_eq!(
-                library::matching_count(&c, &Query::for_scope(Scope::Library)).unwrap(),
-                library_count
-            );
         }
     }
 }

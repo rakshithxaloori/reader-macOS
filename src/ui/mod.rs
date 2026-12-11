@@ -21,7 +21,6 @@ pub enum View {
     UpNext,
     QuickHits,
     DeepDives,
-    Library,
     Feeds,
     Magazines,
     WhatsApp,
@@ -38,7 +37,6 @@ impl View {
             Self::UpNext => Some(Scope::UpNext),
             Self::QuickHits => Some(Scope::QuickHits),
             Self::DeepDives => Some(Scope::DeepDives),
-            Self::Library => Some(Scope::Library),
             _ => None,
         }
     }
@@ -50,7 +48,6 @@ impl View {
             Self::UpNext => crate::domain::Shelf::UpNext.label(),
             Self::QuickHits => crate::domain::Shelf::QuickHits.label(),
             Self::DeepDives => crate::domain::Shelf::DeepDives.label(),
-            Self::Library => crate::domain::Shelf::Library.label(),
             Self::Feeds => "Your feeds",
             Self::Magazines => "Magazines",
             Self::WhatsApp => "WhatsApp",

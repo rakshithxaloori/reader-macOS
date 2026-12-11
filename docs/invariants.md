@@ -22,7 +22,7 @@ the repo.
 | `public_ip` matches IANA's non-global IPv4 registry exactly; mapped, NAT64 and 6to4 IPv6 inherit the IPv4 verdict; other public IPv6 is 2000::/3 outside documentation and protocol space | Kani |
 | Version tags round-trip; only strictly newer releases are offered; a download is complete only at its declared length | property test + Kani |
 | Reading time, retry backoff, daily update check, sort toggle | Kani |
-| The Inbox sweep archives only Inbox articles untouched for the chosen days; Up Next, favorites and the Library stay, and read state never changes | regression test |
+| The Inbox sweep archives only Inbox articles untouched for the chosen days; Up Next and favorites stay, and read state never changes | regression test |
 
 Not an invariant: "archived implies read". An archived article may be marked
 unread, and Matter imports can arrive archived but unread.

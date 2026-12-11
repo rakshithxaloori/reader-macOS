@@ -76,11 +76,11 @@ pub fn draw(ui: &mut Ui, view: ReaderView<'_>, actions: &mut Vec<Action>) -> Rea
                             if controls::toolbar_button(ui, Icon::Star, if favorited { "Remove from Favorites" } else { "Add to Favorites" }, favorited).clicked() {
                                 actions.push(Action::Command(Command::Favorite { id: a.id.clone(), favorited: !favorited }));
                             }
-                            // Triage: one button per shelf. Up Next and Library
-                            // toggle off; length-routed shelves are only moved to.
+                            // Triage: one button per shelf. Up Next toggles
+                            // off; length-routed shelves are only moved to.
                             for shelf in Shelf::ALL.into_iter().rev() {
                                 let on = a.shelf == Some(shelf);
-                                let removable = matches!(shelf, Shelf::UpNext | Shelf::Library);
+                                let removable = shelf == Shelf::UpNext;
                                 let label = match (on, removable) {
                                     (false, _) => format!("Move to {}", shelf.label()),
                                     (true, true) => format!("Remove from {}", shelf.label()),

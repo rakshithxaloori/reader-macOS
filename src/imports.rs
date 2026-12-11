@@ -169,13 +169,15 @@ fn article(record: Value, format: &str, files: &BTreeMap<String, Vec<u8>>) -> Re
     let read_at = date(get(&["readat"]))?;
     let archived_at = date(get(&["archivedat"]))?;
     let favorited_at = date(get(&["favoritedat"]))?;
-    let archived = bool_value(
-        get(&["archived"]),
-        archived_at.is_some()
-            || (format == "matter"
-                && get(&["inqueue"]).is_some()
-                && !bool_value(get(&["inqueue"]), true)?),
-    )?;
+    // The Library shelf is gone; its articles now live in the Archive.
+    let archived = string(get(&["shelf"])) == "library"
+        || bool_value(
+            get(&["archived"]),
+            archived_at.is_some()
+                || (format == "matter"
+                    && get(&["inqueue"]).is_some()
+                    && !bool_value(get(&["inqueue"]), true)?),
+        )?;
     let metadata: serde_json::Map<String, Value> = obj
         .iter()
         .filter(|(k, _)| !matches!(norm(k).as_str(), "html" | "contenthtml"))

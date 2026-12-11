@@ -818,7 +818,6 @@ pub fn draw(ui: &mut Ui, state: State<'_>, actions: &mut Vec<Action>) -> f32 {
                         View::UpNext => Icon::shelf(Shelf::UpNext),
                         View::QuickHits => Icon::shelf(Shelf::QuickHits),
                         View::DeepDives => Icon::shelf(Shelf::DeepDives),
-                        View::Library => Icon::shelf(Shelf::Library),
                         _ => Icon::Inbox,
                     },
                     title,
@@ -878,10 +877,6 @@ fn shelf_empty(view: View) -> Option<(&'static str, &'static str)> {
         View::UpNext => (
             "Up Next is empty",
             "Choose up to 7 articles to read next from the shelf menu in the reader.",
-        ),
-        View::Library => (
-            "Your Library is empty",
-            "Keep reference articles here to search when a topic comes up. Nothing here is a to-do.",
         ),
         View::QuickHits => (
             "No quick hits waiting",
