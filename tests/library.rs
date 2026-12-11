@@ -303,6 +303,33 @@ fn favorites_migration_upgrades_existing_library_once() {
     );
 }
 #[test]
+fn library_shelf_migration_moves_articles_to_the_archive_once() {
+    let c = db();
+    // A library from before migration 6, with two Library articles.
+    c.execute_batch("INSERT INTO articles(id,user_id,url,title,site,shelf) VALUES('kept','00000000-0000-4000-8000-000000000001','https://example.com/kept','Kept','example.com','library'),('done','00000000-0000-4000-8000-000000000001','https://example.com/done','Done','example.com','library'),('next','00000000-0000-4000-8000-000000000001','https://example.com/next','Next','example.com','next'); UPDATE articles SET archived_at='2026-01-02T00:00:00.000Z',read_at=now() WHERE id='done'; DELETE FROM native_schema_migrations WHERE version=6;").unwrap();
+    db_compat::initialize(&c).unwrap();
+    db_compat::initialize(&c).unwrap();
+    let kept = library::metadata(&c, &ArticleId("kept".into())).unwrap();
+    assert!(kept.archived_at.is_some() && kept.read_at.is_none() && kept.shelf.is_none());
+    let done = library::metadata(&c, &ArticleId("done".into())).unwrap();
+    assert_eq!(
+        done.archived_at.as_deref(),
+        Some("2026-01-02T00:00:00.000Z")
+    );
+    assert!(done.read_at.is_some() && done.shelf.is_none());
+    let next = library::metadata(&c, &ArticleId("next".into())).unwrap();
+    assert_eq!((next.archived_at, next.shelf), (None, Some(Shelf::UpNext)));
+    assert_eq!(library::serendipity(&c).unwrap(), Some(kept.id));
+    let left: i64 = c
+        .query_row(
+            "SELECT count(*) FROM articles WHERE shelf='library'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(left, 0);
+}
+#[test]
 fn shelves_route_by_length_cap_up_next_and_feed_serendipity() {
     let mut c = db();
     let mut ids = Vec::new();
@@ -355,19 +382,16 @@ fn shelves_route_by_length_cap_up_next_and_feed_serendipity() {
     assert_eq!(list(&c, Scope::QuickHits).len(), 2);
     assert_eq!(list(&c, Scope::DeepDives).len(), 2);
     assert_eq!(list(&c, Scope::Inbox).len(), 5);
-    // A chosen shelf overrides length; the Library leaves the Inbox.
+    // A chosen shelf overrides length.
     library::shelve(&mut c, &ids[2], Some(Shelf::QuickHits), None).unwrap();
     assert_eq!(shelf(&c, 2), Some(Shelf::QuickHits));
-    library::shelve(&mut c, &ids[1], Some(Shelf::Library), None).unwrap();
-    assert_eq!(list(&c, Scope::Library), [ids[1].clone()]);
-    assert!(!list(&c, Scope::Inbox).contains(&ids[1]));
+    // Serendipity draws only from the Archive.
+    assert_eq!(library::serendipity(&c).unwrap(), None);
     // Archiving keeps an article unread, and Serendipity finds it.
-    assert_eq!(library::serendipity(&c).unwrap(), Some(ids[1].clone()));
     library::update(&c, &ids[3], None, Some(true)).unwrap();
     let archived = library::metadata(&c, &ids[3]).unwrap();
     assert!(archived.read_at.is_none() && archived.shelf.is_none());
     assert_eq!(list(&c, Scope::Archive), [ids[3].clone()]);
-    library::update(&c, &ids[1], Some(true), None).unwrap();
     assert_eq!(library::serendipity(&c).unwrap(), Some(ids[3].clone()));
     library::update(&c, &ids[3], Some(true), None).unwrap();
     assert_eq!(library::serendipity(&c).unwrap(), None);

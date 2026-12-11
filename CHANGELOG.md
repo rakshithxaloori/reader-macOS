@@ -5,6 +5,14 @@ All notable changes to Reader (formerly Read Later and Reading List) are recorde
 a library conversion, a minor version for features and redesigns, and a patch
 version for fixes. Each release is a `vX.Y.Z` tag on `main`.
 
+## [0.3.14] - 2026-12-11
+
+### Removed
+- The Library shelf. Its articles move to the Archive on first launch, keeping
+  their read state, and Serendipity now picks only unread Archive articles.
+  The Library tab is gone from the rail, the View menu and the iPhone pages.
+  Imports that name the Library shelf land in the Archive.
+
 ## [0.3.13] - 2026-12-11
 
 ### Added

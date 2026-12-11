@@ -38,7 +38,6 @@ pub struct Settings {
     pub up_next: ShelfList,
     pub quick_hits: ShelfList,
     pub deep_dives: ShelfList,
-    pub library: ShelfList,
 }
 /// The Inbox auto-archive choices offered in the menu, in days (0 = never).
 pub const INBOX_ARCHIVE_DAYS: [u32; 3] = [0, 21, 30];
@@ -91,7 +90,6 @@ impl Default for Settings {
             up_next: ShelfList::new(Scope::UpNext),
             quick_hits: ShelfList::new(Scope::QuickHits),
             deep_dives: ShelfList::new(Scope::DeepDives),
-            library: ShelfList::new(Scope::Library),
         }
     }
 }
@@ -112,7 +110,6 @@ impl Settings {
             Scope::UpNext => &self.up_next.query,
             Scope::QuickHits => &self.quick_hits.query,
             Scope::DeepDives => &self.deep_dives.query,
-            Scope::Library => &self.library.query,
         }
     }
     pub fn list(&mut self, scope: Scope) -> List<'_> {
@@ -135,12 +132,11 @@ impl Settings {
                 &mut self.archive_loaded,
                 &mut self.archive_grouped,
             ),
-            Scope::UpNext | Scope::QuickHits | Scope::DeepDives | Scope::Library => {
+            Scope::UpNext | Scope::QuickHits | Scope::DeepDives => {
                 let shelf = match scope {
                     Scope::UpNext => &mut self.up_next,
                     Scope::QuickHits => &mut self.quick_hits,
-                    Scope::DeepDives => &mut self.deep_dives,
-                    _ => &mut self.library,
+                    _ => &mut self.deep_dives,
                 };
                 (
                     &mut shelf.query,
@@ -184,12 +180,7 @@ impl Settings {
                 s.inbox_loaded = s.inbox_loaded.clamp(60, 1_000_000);
                 s.favorites_loaded = s.favorites_loaded.clamp(60, 1_000_000);
                 s.archive_loaded = s.archive_loaded.clamp(60, 1_000_000);
-                for shelf in [
-                    &mut s.up_next,
-                    &mut s.quick_hits,
-                    &mut s.deep_dives,
-                    &mut s.library,
-                ] {
+                for shelf in [&mut s.up_next, &mut s.quick_hits, &mut s.deep_dives] {
                     shelf.loaded = shelf.loaded.clamp(60, 1_000_000);
                 }
                 s
