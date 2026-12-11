@@ -17,6 +17,11 @@ pub enum Kind<'a> {
     SwapUpNext {
         queue: &'a [String],
     },
+    /// Read on iPhone: a QR code to scan and the links it holds.
+    Phone {
+        message: &'a str,
+        qr: Option<&'a egui::TextureHandle>,
+    },
 }
 
 #[derive(Default)]
@@ -40,13 +45,14 @@ pub fn draw(ctx: &Context, kind: Kind<'_>, input: &mut Input) -> Option<Decision
     // the first press also closes this modal when the URL field owns focus.
     let escape = ctx.input(|state| state.key_pressed(egui::Key::Escape));
     let mut decision = None;
-    let details = matches!(kind, Kind::Details { .. });
+    let details = matches!(kind, Kind::Details { .. } | Kind::Phone { .. });
     let title = match kind {
         Kind::SaveLink => "Save a link",
         Kind::AddFeed => "Add a feed",
         Kind::Delete { .. } => "Delete articles",
         Kind::Details { title, .. } => title,
         Kind::SwapUpNext { .. } => "Up Next is full",
+        Kind::Phone { .. } => "Read on iPhone",
     };
     let response = controls::modal(
         egui::Id::new(if details {
@@ -77,6 +83,13 @@ pub fn draw(ctx: &Context, kind: Kind<'_>, input: &mut Input) -> Option<Decision
                     .show(ui, |ui| {
                         ui.add(egui::Label::new(message).wrap().selectable(true));
                     });
+            }
+            Kind::Phone { message, qr } => {
+                if let Some(qr) = qr {
+                    ui.vertical_centered(|ui| ui.image((qr.id(), vec2(220., 220.))));
+                    ui.add_space(12.);
+                }
+                ui.add(egui::Label::new(message).wrap().selectable(true));
             }
             Kind::Delete { description } => {
                 ui.label(description);
@@ -157,7 +170,7 @@ pub fn draw(ctx: &Context, kind: Kind<'_>, input: &mut Input) -> Option<Decision
                     Kind::AddFeed => "Add feed",
                     Kind::Delete { .. } => "Delete articles",
                     Kind::SwapUpNext { .. } => "Swap",
-                    Kind::Details { .. } => unreachable!(),
+                    Kind::Details { .. } | Kind::Phone { .. } => unreachable!(),
                 };
                 let ready = !matches!(kind, Kind::SwapUpNext { .. }) || input.choice.is_some();
                 if ui

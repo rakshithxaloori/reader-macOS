@@ -26,6 +26,11 @@ pub enum Command {
     ToggleAutomaticUpdates,
     /// Archive Inbox articles untouched for this many days (0 = never).
     InboxArchiveDays(u32),
+    /// Turn Read on iPhone on or off.
+    PhoneServer,
+    PhoneKeepAwake,
+    /// Show the phone link and its QR code.
+    PhoneLink,
     DisplayPreferencesChanged,
 }
 static QUEUE: Mutex<Vec<Command>> = Mutex::new(Vec::new());
@@ -118,7 +123,7 @@ mod macos {
             fn choose(&self, sender: &NSMenuItem) {
                 let edit_action=match sender.tag(){11=>Some(sel!(cut:)),12=>Some(sel!(copy:)),13=>Some(sel!(paste:)),14=>Some(sel!(selectAll:)),_=>None};
                 if let Some(action)=edit_action{let app=NSApplication::sharedApplication(self.mtm());if let Some(first)=app.keyWindow().and_then(|w|w.firstResponder()){let native:bool=unsafe{msg_send![&first,isKindOfClass:objc2::class!(NSTextView)]};if native{unsafe{app.sendAction_to_from(action,Some(&first),None);}return;}}}
-                let command = match sender.tag() { 0=>Command::Show,1=>Command::Quit,2=>Command::Save,3=>Command::Feed,4=>Command::Inbox,5=>Command::Archive,6=>Command::Feeds,7=>Command::Magazines,8=>Command::WhatsApp,9=>Command::ImportExport,10=>Command::Search,11=>Command::Cut,12=>Command::Copy,13=>Command::Paste,14=>Command::SelectAll,15=>Command::CheckForUpdates,16=>Command::ToggleAutomaticUpdates,17=>Command::Favorites,18=>Command::UpNext,19=>Command::QuickHits,20=>Command::DeepDives,21=>Command::Library,tag=>match inbox_archive_tags().find(|&(t,_)|t==tag){Some((_,days))=>Command::InboxArchiveDays(days),None=>return} };
+                let command = match sender.tag() { 0=>Command::Show,1=>Command::Quit,2=>Command::Save,3=>Command::Feed,4=>Command::Inbox,5=>Command::Archive,6=>Command::Feeds,7=>Command::Magazines,8=>Command::WhatsApp,9=>Command::ImportExport,10=>Command::Search,11=>Command::Cut,12=>Command::Copy,13=>Command::Paste,14=>Command::SelectAll,15=>Command::CheckForUpdates,16=>Command::ToggleAutomaticUpdates,17=>Command::Favorites,18=>Command::UpNext,19=>Command::QuickHits,20=>Command::DeepDives,21=>Command::Library,PHONE_TAG=>Command::PhoneServer,PHONE_AWAKE_TAG=>Command::PhoneKeepAwake,PHONE_LINK_TAG=>Command::PhoneLink,tag=>match inbox_archive_tags().find(|&(t,_)|t==tag){Some((_,days))=>Command::InboxArchiveDays(days),None=>return} };
                 push(command);
             }
         }
@@ -134,6 +139,10 @@ mod macos {
     const UPDATES_TAG: isize = 15;
     const AUTOMATIC_UPDATES_TAG: isize = 16;
     const INBOX_ARCHIVE_TAG: isize = 25;
+    const PHONE_TAG: isize = 26;
+    const PHONE_AWAKE_TAG: isize = 27;
+    const PHONE_LINK_TAG: isize = 28;
+    const PHONE_MENU_TAG: isize = 29;
     /// Menu tags of the Inbox auto-archive choices and their days.
     fn inbox_archive_tags() -> impl Iterator<Item = (isize, u32)> {
         (22..).zip(crate::settings::INBOX_ARCHIVE_DAYS)
@@ -175,6 +184,32 @@ mod macos {
             unsafe {
                 let _: () = msg_send![&item, setState: state];
             }
+        }
+    }
+    /// Check the Read on iPhone choices and enable the link only while serving.
+    pub fn set_phone(serving: bool, keep_awake: bool) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let Some(menu) = NSApplication::sharedApplication(mtm)
+            .mainMenu()
+            .and_then(|bar| bar.itemAtIndex(0))
+            .and_then(|item| item.submenu())
+            .and_then(|menu| menu.itemWithTag(PHONE_MENU_TAG))
+            .and_then(|item| item.submenu())
+        else {
+            return;
+        };
+        for (tag, on) in [(PHONE_TAG, serving), (PHONE_AWAKE_TAG, keep_awake)] {
+            if let Some(item) = menu.itemWithTag(tag) {
+                let state: isize = on.into();
+                unsafe {
+                    let _: () = msg_send![&item, setState: state];
+                }
+            }
+        }
+        if let Some(item) = menu.itemWithTag(PHONE_LINK_TAG) {
+            item.setEnabled(serving);
         }
     }
     pub fn install() {
@@ -344,7 +379,33 @@ mod macos {
                 item.setTag(INBOX_ARCHIVE_TAG);
                 item.setSubmenu(Some(&archive));
                 app_menu.insertItem_atIndex(&item, 4);
-                app_menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), 5);
+                let phone = NSMenu::new(mtm);
+                phone.setAutoenablesItems(false);
+                for (label, tag) in [
+                    ("Serve Library to iPhone", PHONE_TAG),
+                    ("Keep Mac Awake While Serving", PHONE_AWAKE_TAG),
+                    ("Show iPhone Link…", PHONE_LINK_TAG),
+                ] {
+                    let item = unsafe {
+                        NSMenuItem::initWithTitle_action_keyEquivalent(
+                            NSMenuItem::alloc(mtm),
+                            &NSString::from_str(label),
+                            Some(sel!(choose:)),
+                            &NSString::from_str(""),
+                        )
+                    };
+                    item.setTag(tag);
+                    unsafe {
+                        item.setTarget(Some(&handler));
+                    }
+                    phone.addItem(&item);
+                }
+                let item = NSMenuItem::new(mtm);
+                item.setTitle(&NSString::from_str("Read on iPhone"));
+                item.setTag(PHONE_MENU_TAG);
+                item.setSubmenu(Some(&phone));
+                app_menu.insertItem_atIndex(&item, 5);
+                app_menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), 6);
             }
             app.setMainMenu(Some(&bar));
             if let Some(delegate) = app.delegate() {
@@ -389,6 +450,7 @@ mod macos {
     pub fn install() {}
     pub fn set_automatic_updates(_: bool) {}
     pub fn set_inbox_archive_days(_: u32) {}
+    pub fn set_phone(_: bool, _: bool) {}
 }
 /// Show whether launch update checks are on as the menu item's checkmark.
 pub fn set_automatic_updates(on: bool) {
@@ -397,6 +459,10 @@ pub fn set_automatic_updates(on: bool) {
 /// Check the Inbox auto-archive choice in the menu.
 pub fn set_inbox_archive_days(days: u32) {
     macos::set_inbox_archive_days(days);
+}
+/// Show Read on iPhone's state in the menu.
+pub fn set_phone(serving: bool, keep_awake: bool) {
+    macos::set_phone(serving, keep_awake);
 }
 
 pub fn clipboard_text() -> Option<String> {

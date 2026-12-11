@@ -5,6 +5,14 @@ All notable changes to Reader (formerly Read Later and Reading List) are recorde
 a library conversion, a minor version for features and redesigns, and a patch
 version for fixes. Each release is a `vX.Y.Z` tag on `main`.
 
+## [0.3.13] - 2026-12-11
+
+### Added
+- Read on iPhone: Reader can serve your library to your phone over Wi-Fi or
+  Tailscale (Reader menu > Read on iPhone). Scan the QR code, add it to your
+  Home Screen, and read, favorite or archive articles from your phone. Off by
+  default; optional keep-awake while serving.
+
 ## [0.3.12] - 2026-12-09
 
 ### Added

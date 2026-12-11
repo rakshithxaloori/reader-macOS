@@ -29,6 +29,12 @@ pub struct Settings {
     pub skipped_update: Option<String>,
     /// Archive Inbox articles untouched for this many days; 0 turns it off.
     pub inbox_archive_days: u32,
+    /// Serve the library to phones (Read on iPhone). Off until turned on.
+    pub phone_server: bool,
+    /// Hold off idle sleep while serving, so the phone can reach the Mac.
+    pub phone_keep_awake: bool,
+    /// The secret in the phone link; empty until first served.
+    pub phone_key: String,
     pub up_next: ShelfList,
     pub quick_hits: ShelfList,
     pub deep_dives: ShelfList,
@@ -79,6 +85,9 @@ impl Default for Settings {
             last_update_check: 0,
             skipped_update: None,
             inbox_archive_days: 30,
+            phone_server: false,
+            phone_keep_awake: true,
+            phone_key: String::new(),
             up_next: ShelfList::new(Scope::UpNext),
             quick_hits: ShelfList::new(Scope::QuickHits),
             deep_dives: ShelfList::new(Scope::DeepDives),
