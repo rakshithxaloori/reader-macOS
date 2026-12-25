@@ -5,6 +5,17 @@ All notable changes to Reader (formerly Read Later and Reading List) are recorde
 a library conversion, a minor version for features and redesigns, and a patch
 version for fixes. Each release is a `vX.Y.Z` tag on `main`.
 
+## [0.3.15] - 2026-12-25
+
+### Added
+- Read on iPhone over HTTPS: when Tailscale is on, Reader's iPhone link and QR
+  code use your Mac's Tailscale HTTPS address (Reader sets up Tailscale Serve
+  on port 8443 if needed), so one link works at home and away. Without
+  Tailscale the link stays on the same Wi-Fi.
+- A read-only link for friends you share your Mac with in Tailscale: they can
+  read but not archive or favorite, and their visits don't count as touching
+  an article.
+
 ## [0.3.14] - 2026-12-11
 
 ### Removed

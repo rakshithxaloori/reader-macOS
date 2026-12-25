@@ -149,7 +149,8 @@ pub struct App {
     inbox_swept: Option<std::time::Instant>,
     /// Read on iPhone, while it serves.
     phone_server: Option<crate::phone::Server>,
-    phone_qr: Option<egui::TextureHandle>,
+    /// The phone link's QR code and the link it holds.
+    phone_qr: Option<(String, egui::TextureHandle)>,
 }
 impl App {
     pub fn new(
@@ -315,13 +316,19 @@ impl App {
     /// Start Read on iPhone, making its key on first use, and show the link
     /// when the person asked for it.
     fn serve_phone(&mut self, show: bool) {
-        if self.settings.phone_key.is_empty() {
-            self.settings.phone_key = crate::phone::new_key();
+        for key in [
+            &mut self.settings.phone_key,
+            &mut self.settings.phone_guest_key,
+        ] {
+            if key.is_empty() {
+                *key = crate::phone::new_key();
+            }
         }
         match crate::phone::Server::start(
             self.dirs.database(),
             self.offline,
             self.settings.phone_key.clone(),
+            self.settings.phone_guest_key.clone(),
             self.settings.phone_keep_awake,
             self.repaint.clone(),
         ) {
@@ -1205,12 +1212,25 @@ impl App {
         };
         let queue: Vec<String> = self.up_next.iter().map(|(_, t)| t.clone()).collect();
         let phone_message = if matches!(dialog, Dialog::Phone) {
-            let [wifi, tailscale] = crate::phone::links(&self.settings.phone_key);
-            if self.phone_qr.is_none() {
-                self.phone_qr = qr_texture(ctx, "phone-link", &wifi).ok();
+            let https = self.phone_server.as_ref().and_then(|s| s.https());
+            let link = crate::phone::link(https.as_deref(), &self.settings.phone_key);
+            let guest = crate::phone::link(https.as_deref(), &self.settings.phone_guest_key);
+            if self
+                .phone_qr
+                .as_ref()
+                .is_none_or(|(shown, _)| *shown != link)
+            {
+                self.phone_qr = qr_texture(ctx, "phone-link", &link)
+                    .ok()
+                    .map(|texture| (link.clone(), texture));
             }
+            let reach = if https.is_some() {
+                "It works anywhere your iPhone has Tailscale on, over HTTPS."
+            } else {
+                "It works on the same Wi-Fi. Install Tailscale on this Mac and the iPhone, with HTTPS turned on for your tailnet, for an HTTPS link that works anywhere."
+            };
             format!(
-                "Scan with the iPhone camera, then in Safari tap Share, Add to Home Screen.\n\nOn the same Wi-Fi:\n{wifi}\n\nAway from home, with Tailscale on both devices:\n{tailscale}\n\nReader must stay open on this Mac, with the lid open. The link is private: anyone with it can read and change your library, so on shared Wi-Fi use Tailscale, which encrypts the connection."
+                "Scan with the iPhone camera, then in Safari tap Share, Add to Home Screen. {reach}\n\n{link}\n\nKeep this link private: it can read and change your library.\n\nRead-only link for a friend (share this Mac with them in Tailscale first):\n{guest}\n\nReader must stay open on this Mac, with the lid open."
             )
         } else {
             String::new()
@@ -1225,7 +1245,7 @@ impl App {
             Dialog::SwapUpNext(_) => ui::dialog::Kind::SwapUpNext { queue: &queue },
             Dialog::Phone => ui::dialog::Kind::Phone {
                 message: &phone_message,
-                qr: self.phone_qr.as_ref(),
+                qr: self.phone_qr.as_ref().map(|(_, texture)| texture),
             },
         };
         match ui::dialog::draw(ctx, kind, &mut self.dialog_input) {

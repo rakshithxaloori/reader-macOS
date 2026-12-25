@@ -35,6 +35,8 @@ pub struct Settings {
     pub phone_keep_awake: bool,
     /// The secret in the phone link; empty until first served.
     pub phone_key: String,
+    /// The read-only link for friends; empty until first served.
+    pub phone_guest_key: String,
     pub up_next: ShelfList,
     pub quick_hits: ShelfList,
     pub deep_dives: ShelfList,
@@ -87,6 +89,7 @@ impl Default for Settings {
             phone_server: false,
             phone_keep_awake: true,
             phone_key: String::new(),
+            phone_guest_key: String::new(),
             up_next: ShelfList::new(Scope::UpNext),
             quick_hits: ShelfList::new(Scope::QuickHits),
             deep_dives: ShelfList::new(Scope::DeepDives),

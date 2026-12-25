@@ -26,7 +26,6 @@ pub fn new_key() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
 /// The Mac's Bonjour name, which iPhones on the same Wi-Fi resolve as `<name>.local`.
-/// Tailscale's MagicDNS uses the same name in lower case.
 pub fn host_name() -> String {
     #[cfg(target_os = "macos")]
     if let Ok(out) = std::process::Command::new("/usr/sbin/scutil")
@@ -41,13 +40,90 @@ pub fn host_name() -> String {
     }
     "localhost".into()
 }
-/// The links shown on the Mac: Wi-Fi first, then Tailscale.
-pub fn links(key: &str) -> [String; 2] {
-    let host = host_name();
-    [
-        format!("http://{host}.local:{PORT}/?k={key}"),
-        format!("http://{}:{PORT}/?k={key}", host.to_lowercase()),
+/// The phone link: Reader's HTTPS address through Tailscale when there is
+/// one, which works at home and away, else plain HTTP on the same Wi-Fi.
+pub fn link(https: Option<&str>, key: &str) -> String {
+    match https {
+        Some(base) => format!("{base}/?k={key}"),
+        None => format!("http://{}.local:{PORT}/?k={key}", host_name()),
+    }
+}
+/// The Tailscale port Reader asks Serve to use when it has none yet; 443 is
+/// often taken by another app on the same Mac.
+const SERVE_PORT: u16 = 8443;
+/// Reader's HTTPS address through Tailscale Serve, such as
+/// `https://mac.tailnet.ts.net:8443`. Serve gives the tailnet's devices a real
+/// certificate and forwards to this port. Sets one up on `SERVE_PORT` when
+/// none forwards here yet and that port is free. None without Tailscale.
+fn tailscale_https() -> Option<String> {
+    let status: serde_json::Value =
+        serde_json::from_slice(&tailscale(&["status", "--json", "--peers=false"])?).ok()?;
+    let name = status["Self"]["DNSName"]
+        .as_str()?
+        .trim_end_matches('.')
+        .to_owned();
+    if name.is_empty() {
+        return None;
+    }
+    let target = format!("http://127.0.0.1:{PORT}");
+    let find = |serve: &serde_json::Value| {
+        serve["Web"].as_object()?.iter().find_map(|(host, web)| {
+            web["Handlers"]["/"]["Proxy"]
+                .as_str()
+                .filter(|proxy| proxy.trim_end_matches('/') == target)
+                .map(|_| format!("https://{}", host.trim_end_matches(":443")))
+        })
+    };
+    let serve = || -> Option<serde_json::Value> {
+        serde_json::from_slice(&tailscale(&["serve", "status", "--json"])?).ok()
+    };
+    let current = serve().unwrap_or_default();
+    if let Some(found) = find(&current) {
+        return Some(found);
+    }
+    if current["TCP"].get(SERVE_PORT.to_string()).is_some() {
+        return None;
+    }
+    tailscale(&["serve", "--bg", &format!("--https={SERVE_PORT}"), &target])?;
+    find(&serve()?)
+}
+/// Run the Tailscale command line with a time limit; its output on success.
+fn tailscale(args: &[&str]) -> Option<Vec<u8>> {
+    let program = [
+        "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+        "/opt/homebrew/bin/tailscale",
+        "/usr/local/bin/tailscale",
     ]
+    .into_iter()
+    .find(|path| std::path::Path::new(path).is_file())?;
+    let mut child = std::process::Command::new(program)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    // Drain stdout while waiting, so a large reply cannot fill the pipe and stall.
+    let mut stdout = child.stdout.take()?;
+    let reader = thread::spawn(move || {
+        let mut out = Vec::new();
+        std::io::Read::read_to_end(&mut stdout, &mut out).map(|_| out)
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                thread::sleep(std::time::Duration::from_millis(50))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    reader.join().ok()?.ok()
 }
 
 pub struct Server {
@@ -55,6 +131,7 @@ pub struct Server {
     thread: Option<thread::JoinHandle<()>>,
     changed: Arc<AtomicBool>,
     awake: Option<std::process::Child>,
+    https: Arc<std::sync::Mutex<Option<String>>>,
 }
 impl Server {
     /// Bind now, so a taken port is reported to the person, then serve on a thread.
@@ -62,6 +139,7 @@ impl Server {
         path: PathBuf,
         offline: bool,
         key: String,
+        guest_key: String,
         keep_awake: bool,
         wake: egui::Context,
     ) -> Result<Self> {
@@ -75,13 +153,22 @@ impl Server {
             c: connection,
             offline,
             key,
+            guest_key,
             changed: changed.clone(),
             wake,
             last: RefCell::new(None),
         };
+        let https: Arc<std::sync::Mutex<Option<String>>> = Arc::default();
+        let found = Arc::clone(&https);
         let thread = thread::Builder::new()
             .name("reader-phone".into())
             .spawn(move || {
+                // The Tailscale address is looked up here, off the UI thread.
+                let address = tailscale_https();
+                if let Ok(mut slot) = found.lock() {
+                    *slot = address;
+                }
+                state.wake.request_repaint();
                 let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
@@ -96,7 +183,12 @@ impl Server {
             thread: Some(thread),
             changed,
             awake: keep_awake.then(keep_awake_process).flatten(),
+            https,
         })
+    }
+    /// Reader's HTTPS address through Tailscale, once found.
+    pub fn https(&self) -> Option<String> {
+        self.https.lock().ok()?.clone()
     }
     /// True once after the phone changed the library, so the Mac list reloads.
     pub fn take_changed(&self) -> bool {
@@ -139,6 +231,8 @@ struct State {
     c: Connection,
     offline: bool,
     key: String,
+    /// The read-only link for friends: no actions, nothing touched.
+    guest_key: String,
     changed: Arc<AtomicBool>,
     wake: egui::Context,
     /// The last article's media, so its images do not reload the copy each.
@@ -320,8 +414,10 @@ async fn respond(state: &State, request: &Request) -> Response {
             body: include_bytes!("../packaging/macos/icon/icon-256.png").to_vec(),
         };
     }
+    let guest = |key: &str| !state.guest_key.is_empty() && same_key(key, &state.guest_key);
+    let known = |key: &str| same_key(key, &state.key) || guest(key);
     if let Some(key) = request.query.iter().find(|(k, _)| k == "k").map(|(_, v)| v)
-        && same_key(key, &state.key)
+        && known(key)
     {
         let mut response = Response::redirect(if request.path.starts_with('/') {
             &request.path
@@ -329,32 +425,32 @@ async fn respond(state: &State, request: &Request) -> Response {
             "/"
         });
         response.headers.push(format!(
-            "Set-Cookie: {COOKIE}={}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict",
-            state.key
+            "Set-Cookie: {COOKIE}={key}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict",
         ));
         return response;
     }
-    if !request
-        .cookie_key
-        .as_deref()
-        .is_some_and(|k| same_key(k, &state.key))
-    {
+    let Some(key) = request.cookie_key.as_deref().filter(|k| known(k)) else {
         return Response::error(
             "403 Forbidden",
             "Open the link shown in Reader on your Mac: Reader menu, Read on iPhone.",
         );
-    }
+    };
+    let guest = guest(key);
     let result = match (request.method.as_str(), segments.as_slice()) {
         ("GET", []) => list(state, request, "inbox"),
         ("GET", ["s", scope]) => list(state, request, scope),
         ("GET", ["feeds"]) => feeds(state),
         ("GET", ["f", id]) if valid_id(id) => list_feed(state, request, id),
-        ("GET", ["a", id]) if valid_id(id) => article(state, id).await,
+        ("GET", ["a", id]) if valid_id(id) => article(state, id, guest).await,
+        ("POST", ["a", _]) if guest => Ok(Response::error(
+            "403 Forbidden",
+            "This link can read the library but not change it.",
+        )),
         ("POST", ["a", id]) if valid_id(id) => act(state, request, id),
         ("GET", ["m", id, media]) if valid_id(id) && valid_id(media) => {
             media_file(state, id, media).await
         }
-        ("GET", ["manifest.webmanifest"]) => Ok(manifest(&state.key)),
+        ("GET", ["manifest.webmanifest"]) => Ok(manifest(key)),
         _ => Ok(Response::error("404 Not Found", "Not found")),
     };
     result
@@ -523,9 +619,12 @@ async fn body(state: &State, id: &str) -> Result<ArticleBody> {
     Ok(body)
 }
 
-async fn article(state: &State, id: &str) -> Result<Response> {
+async fn article(state: &State, id: &str, guest: bool) -> Result<Response> {
     let article = library::metadata(&state.c, &ArticleId(id.to_owned()))?;
-    let _ = library::touch(&state.c, &article.id);
+    // A guest's visit must not keep an article from the Inbox sweep.
+    if !guest {
+        let _ = library::touch(&state.c, &article.id);
+    }
     let content = match body(state, id).await {
         Ok(body) => {
             let pdf = body
@@ -591,9 +690,10 @@ async fn article(state: &State, id: &str) -> Result<Response> {
     .collect::<Vec<_>>()
     .join(" · ");
     let out = format!(
-        "<nav class=back><a href=\"/\">‹ Inbox</a><a href=\"{}\">Original ↗</a></nav><article><p class=meta>{byline}</p><h1>{}</h1>{content}</article>{actions}",
+        "<nav class=back><a href=\"/\">‹ Inbox</a><a href=\"{}\">Original ↗</a></nav><article><p class=meta>{byline}</p><h1>{}</h1>{content}</article>{}",
         escape(&article.url),
         escape(&article.title),
+        if guest { String::new() } else { actions },
     );
     Ok(Response::html(page(&article.title, " class=reading", &out)))
 }
@@ -763,6 +863,7 @@ mod tests {
             c,
             offline: true,
             key: "secret".into(),
+            guest_key: "friend".into(),
             changed: Arc::default(),
             wake: egui::Context::default(),
             last: RefCell::new(None),
@@ -863,5 +964,45 @@ mod tests {
         let unknown = respond(&state, &request("POST", &path, true, "do=delete")).await;
         assert_eq!(unknown.status, "400 Bad Request");
         assert!(library::metadata(&state.c, &id).is_ok());
+    }
+
+    #[tokio::test]
+    async fn the_guest_link_reads_but_never_changes_the_library() {
+        let (_dir, state, id) = fixture();
+        let linked = respond(&state, &request("GET", "/?k=friend", false, "")).await;
+        assert!(
+            linked
+                .headers
+                .iter()
+                .any(|h| h.starts_with("Set-Cookie: reader_key=friend;"))
+        );
+        let guest = |method: &str, target: &str, form: &str| Request {
+            cookie_key: Some("friend".into()),
+            ..request(method, target, false, form)
+        };
+        let path = format!("/a/{}", id.0);
+        let page = text(&respond(&state, &guest("GET", &path, "")).await);
+        assert!(page.contains("Body text") && !page.contains("<form class=actions"));
+        let manifest = text(&respond(&state, &guest("GET", "/manifest.webmanifest", "")).await);
+        assert!(manifest.contains("/?k=friend") && !manifest.contains("secret"));
+        let refused = respond(&state, &guest("POST", &path, "do=archive")).await;
+        assert_eq!(refused.status, "403 Forbidden");
+        assert!(!state.changed.load(Ordering::Relaxed));
+        assert!(
+            library::metadata(&state.c, &id)
+                .unwrap()
+                .archived_at
+                .is_none()
+        );
+        // An unset guest key never matches an empty cookie.
+        let state = State {
+            guest_key: String::new(),
+            ..state
+        };
+        let empty = Request {
+            cookie_key: Some(String::new()),
+            ..request("GET", "/", false, "")
+        };
+        assert_eq!(respond(&state, &empty).await.status, "403 Forbidden");
     }
 }
