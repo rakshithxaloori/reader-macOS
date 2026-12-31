@@ -9,8 +9,9 @@ version for fixes. Each release is a `vX.Y.Z` tag on `main`.
 
 ### Removed
 - Leftover magazine data. On first launch Reader drops the old magazine
-  tables from your library, including the stored magazine PDFs, which frees
-  their space. Save any magazine PDFs you want to keep before updating.
+  tables from your library, including the stored magazine PDFs. Their space
+  is reused for new articles. Save any magazine PDFs you want to keep before
+  updating.
 
 ## [0.3.16] - 2026-12-31
 
