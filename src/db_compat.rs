@@ -177,10 +177,75 @@ pub fn initialize(connection: &Connection) -> anyhow::Result<()> {
     if !no_library {
         transaction.execute_batch("UPDATE articles SET archived_at=COALESCE(archived_at,now()),shelf=NULL WHERE shelf='library'; INSERT INTO native_schema_migrations(version) VALUES(6);")?;
     }
+    // Native migration 7: magazines left Reader in 0.3.16. Drop their tables
+    // (stored PDFs included) and every trigger on them, children first so
+    // foreign keys never block a drop.
+    let no_magazines: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM native_schema_migrations WHERE version=7)",
+        [],
+        |row| row.get(0),
+    )?;
+    if !no_magazines {
+        drop_magazine_tables(&transaction)?;
+        transaction.execute_batch("INSERT INTO native_schema_migrations(version) VALUES(7);")?;
+    }
     transaction.commit()?;
     if is_lean(connection)? {
         configure_lean(connection)?;
     }
+    Ok(())
+}
+
+/// Every table the removed magazines feature owned, children before parents.
+pub const MAGAZINE_TABLES: [&str; 19] = [
+    "native_magazine_acquisitions",
+    "native_magazine_jobs",
+    "native_magazine_media",
+    "native_magazine_proofs",
+    "native_magazine_source_repairs",
+    "native_viewer_editions",
+    "native_viewer_provenance",
+    "native_pdf_exports",
+    "magazine_cover_requests",
+    "magazine_articles",
+    "magazine_artwork",
+    "magazine_covers",
+    "magazine_origins",
+    "magazine_pdfs",
+    "magazine_production",
+    "magazines",
+    "magazine_exclusions",
+    "magazine_publication_exclusions",
+    "magazine_policy_imports",
+];
+
+fn drop_magazine_tables(connection: &Connection) -> anyhow::Result<()> {
+    for table in MAGAZINE_TABLES {
+        let triggers: Vec<String> = connection
+            .prepare("SELECT name FROM sqlite_schema WHERE type='trigger' AND tbl_name=?1")?
+            .query_map([table], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for trigger in triggers {
+            connection.execute_batch(&format!(
+                "DROP TRIGGER IF EXISTS \"{}\";",
+                trigger.replace('"', "\"\"")
+            ))?;
+        }
+    }
+    for table in MAGAZINE_TABLES {
+        connection.execute_batch(&format!("DROP TABLE IF EXISTS {table};"))?;
+    }
+    // A trigger or view elsewhere that still names a dropped table would fail
+    // on its next use. Refuse the migration (it rolls back) rather than leave one.
+    let dangling: Vec<String> = connection
+        .prepare("SELECT name FROM sqlite_schema WHERE type IN ('trigger','view') AND (sql LIKE '%magazine%' OR sql LIKE '%native_viewer_%' OR sql LIKE '%native_pdf_exports%')")?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    anyhow::ensure!(
+        dangling.is_empty(),
+        "Magazine removal left schema objects that use dropped tables: {}",
+        dangling.join(", ")
+    );
     Ok(())
 }
 
@@ -213,7 +278,7 @@ pub fn initialize_lean(connection: &Connection) -> anyhow::Result<()> {
     }
     initialize(connection)?;
     if !is_lean(connection)? {
-        let payloads: i64 = connection.query_row("SELECT (SELECT count(*) FROM articles WHERE html<>'') + (SELECT count(*) FROM article_media) + (SELECT count(*) FROM feed_captures WHERE processed_at IS NOT NULL) + (SELECT count(*) FROM magazine_articles WHERE html<>'') + (SELECT count(*) FROM magazine_artwork) + (SELECT count(*) FROM magazine_covers) + (SELECT count(*) FROM magazine_cover_requests WHERE original_front IS NOT NULL)", [], |r| r.get(0))?;
+        let payloads: i64 = connection.query_row("SELECT (SELECT count(*) FROM articles WHERE html<>'') + (SELECT count(*) FROM article_media) + (SELECT count(*) FROM feed_captures WHERE processed_at IS NOT NULL)", [], |r| r.get(0))?;
         anyhow::ensure!(
             payloads == 0,
             "Use verified compact conversion for an existing full-copy library"
