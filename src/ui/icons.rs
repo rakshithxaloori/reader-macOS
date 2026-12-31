@@ -8,7 +8,6 @@ pub enum Icon {
     Star,
     Archive,
     Rss,
-    Newspaper,
     Message,
     Download,
     Search,
@@ -164,28 +163,6 @@ pub fn draw(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
                     .collect();
                 painter.add(egui::Shape::line(points, stroke));
             }
-        }
-        Icon::Newspaper => {
-            line(&[
-                (4., 7.),
-                (2., 7.),
-                (2., 20.),
-                (4., 22.),
-                (20., 22.),
-                (22., 20.),
-                (22., 3.),
-                (6., 3.),
-                (6., 20.),
-                (4., 22.),
-            ]);
-            painter.rect_stroke(
-                Rect::from_min_max(p(10., 7.), p(18., 11.)),
-                0.,
-                stroke,
-                egui::StrokeKind::Inside,
-            );
-            line(&[(10., 15.), (18., 15.)]);
-            line(&[(10., 18.), (18., 18.)]);
         }
         Icon::Message => {
             let points = (0..=40)

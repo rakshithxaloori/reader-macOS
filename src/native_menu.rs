@@ -13,7 +13,6 @@ pub enum Command {
     QuickHits,
     DeepDives,
     Feeds,
-    Magazines,
     WhatsApp,
     ImportExport,
     Search,
@@ -122,7 +121,7 @@ mod macos {
             fn choose(&self, sender: &NSMenuItem) {
                 let edit_action=match sender.tag(){11=>Some(sel!(cut:)),12=>Some(sel!(copy:)),13=>Some(sel!(paste:)),14=>Some(sel!(selectAll:)),_=>None};
                 if let Some(action)=edit_action{let app=NSApplication::sharedApplication(self.mtm());if let Some(first)=app.keyWindow().and_then(|w|w.firstResponder()){let native:bool=unsafe{msg_send![&first,isKindOfClass:objc2::class!(NSTextView)]};if native{unsafe{app.sendAction_to_from(action,Some(&first),None);}return;}}}
-                let command = match sender.tag() { 0=>Command::Show,1=>Command::Quit,2=>Command::Save,3=>Command::Feed,4=>Command::Inbox,5=>Command::Archive,6=>Command::Feeds,7=>Command::Magazines,8=>Command::WhatsApp,9=>Command::ImportExport,10=>Command::Search,11=>Command::Cut,12=>Command::Copy,13=>Command::Paste,14=>Command::SelectAll,15=>Command::CheckForUpdates,16=>Command::ToggleAutomaticUpdates,17=>Command::Favorites,18=>Command::UpNext,19=>Command::QuickHits,20=>Command::DeepDives,PHONE_TAG=>Command::PhoneServer,PHONE_AWAKE_TAG=>Command::PhoneKeepAwake,PHONE_LINK_TAG=>Command::PhoneLink,tag=>match inbox_archive_tags().find(|&(t,_)|t==tag){Some((_,days))=>Command::InboxArchiveDays(days),None=>return} };
+                let command = match sender.tag() { 0=>Command::Show,1=>Command::Quit,2=>Command::Save,3=>Command::Feed,4=>Command::Inbox,5=>Command::Archive,6=>Command::Feeds,8=>Command::WhatsApp,9=>Command::ImportExport,10=>Command::Search,11=>Command::Cut,12=>Command::Copy,13=>Command::Paste,14=>Command::SelectAll,15=>Command::CheckForUpdates,16=>Command::ToggleAutomaticUpdates,17=>Command::Favorites,18=>Command::UpNext,19=>Command::QuickHits,20=>Command::DeepDives,PHONE_TAG=>Command::PhoneServer,PHONE_AWAKE_TAG=>Command::PhoneKeepAwake,PHONE_LINK_TAG=>Command::PhoneLink,tag=>match inbox_archive_tags().find(|&(t,_)|t==tag){Some((_,days))=>Command::InboxArchiveDays(days),None=>return} };
                 push(command);
             }
         }
@@ -249,7 +248,6 @@ mod macos {
                         ("Favorites", "8", 17),
                         ("Archive", "3", 5),
                         ("Feeds", "4", 6),
-                        ("Magazines", "5", 7),
                         ("WhatsApp", "6", 8),
                         ("Import / Export", "7", 9),
                         ("Search", "f", 10),

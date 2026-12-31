@@ -18,7 +18,6 @@ pub struct State<'a> {
     pub selected: Option<&'a ArticleId>,
     pub selection: &'a [ArticleId],
     pub selecting: bool,
-    pub selecting_delete: bool,
     pub loading: bool,
     pub has_more: bool,
     pub scroll: f32,
@@ -68,12 +67,6 @@ pub fn draw(ui: &mut Ui, state: State<'_>, actions: &mut Vec<Action>) -> f32 {
                         .align_alternatives(&[])
                         .show(|ui| {
                             controls::menu_style(ui);
-                            if controls::menu_item(ui, "Choose articles for a magazine", false)
-                                .clicked()
-                            {
-                                actions.push(Action::SelectMagazine);
-                                ui.close();
-                            }
                             if controls::menu_item(ui, "Select articles to delete", false).clicked()
                             {
                                 actions.push(Action::SelectDelete);
@@ -307,25 +300,17 @@ pub fn draw(ui: &mut Ui, state: State<'_>, actions: &mut Vec<Action>) -> f32 {
                         ui.set_width(ui.available_width());
                         ui.spacing_mut().item_spacing.y = 4.;
                         ui.label(
-                            RichText::new(if state.selecting_delete {
-                                "Choose articles to delete"
-                            } else {
-                                "Choose articles for your magazine"
-                            })
-                            .font(FontId::new(
-                                13.,
-                                egui::FontFamily::Name("System Semibold".into()),
-                            ))
-                            .color(colors.ink),
+                            RichText::new("Choose articles to delete")
+                                .font(FontId::new(
+                                    13.,
+                                    egui::FontFamily::Name("System Semibold".into()),
+                                ))
+                                .color(colors.ink),
                         );
                         ui.label(
-                            RichText::new(if state.selecting_delete {
-                                "Click articles to select them."
-                            } else {
-                                "Click articles in the order you want to read them."
-                            })
-                            .size(11.5)
-                            .color(colors.muted),
+                            RichText::new("Click articles to select them.")
+                                .size(11.5)
+                                .color(colors.muted),
                         );
                         ui.add_space(4.);
                         ui.horizontal(|ui| {
@@ -340,24 +325,14 @@ pub fn draw(ui: &mut Ui, state: State<'_>, actions: &mut Vec<Action>) -> f32 {
                                     ui.add_enabled_ui(!state.selection.is_empty(), |ui| {
                                         if controls::action(
                                             ui,
-                                            if state.selecting_delete {
-                                                "Delete selected"
-                                            } else {
-                                                "Create draft"
-                                            },
-                                            if state.selecting_delete {
-                                                ButtonKind::Danger
-                                            } else {
-                                                ButtonKind::Primary
-                                            },
+                                            "Delete selected",
+                                            ButtonKind::Danger,
                                         )
                                         .clicked()
                                         {
-                                            actions.push(if state.selecting_delete {
-                                                Action::ConfirmDelete(state.selection.to_vec())
-                                            } else {
-                                                Action::DraftDialog
-                                            });
+                                            actions.push(Action::ConfirmDelete(
+                                                state.selection.to_vec(),
+                                            ));
                                         }
                                     });
                                     if controls::action(ui, "Cancel", ButtonKind::Secondary)
@@ -617,18 +592,7 @@ pub fn draw(ui: &mut Ui, state: State<'_>, actions: &mut Vec<Action>) -> f32 {
                 } else if state.selecting {
                     icons::draw(
                         ui,
-                        egui::Rect::from_center_size(
-                            icon.center()
-                                - vec2(
-                                    0.,
-                                    if checked && !state.selecting_delete {
-                                        5.
-                                    } else {
-                                        0.
-                                    },
-                                ),
-                            vec2(20., 20.),
-                        ),
+                        egui::Rect::from_center_size(icon.center(), vec2(20., 20.)),
                         if checked {
                             Icon::CheckSquare
                         } else {
@@ -636,21 +600,6 @@ pub fn draw(ui: &mut Ui, state: State<'_>, actions: &mut Vec<Action>) -> f32 {
                         },
                         colors.green,
                     );
-                    if checked && !state.selecting_delete {
-                        let order = state
-                            .selection
-                            .iter()
-                            .position(|id| id == &article.id)
-                            .expect("Selected article has an order")
-                            + 1;
-                        painter.text(
-                            icon.center() + vec2(0., 10.),
-                            Align2::CENTER_CENTER,
-                            order.to_string(),
-                            FontId::proportional(10.),
-                            colors.green,
-                        );
-                    }
                 } else {
                     painter.text(
                         icon.center(),

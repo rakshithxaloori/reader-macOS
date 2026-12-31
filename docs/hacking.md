@@ -18,7 +18,7 @@ PDFs are drawn with AppKit and PDFKit.
 | RSS, saving links, background work | `src/intake.rs`, `src/network.rs` |
 | Fetching and cleaning article pages | `src/loader.rs`, `src/extraction.rs`, `src/rich_content.rs` |
 | WhatsApp saving | `src/whatsapp.rs`, `src/ui/whatsapp.rs` |
-| Magazines and PDFs | `src/magazine.rs`, `src/production_renderer.rs`, `src/native_pdf.rs` |
+| Saved PDF links | `src/native_pdf.rs` |
 | Import and export | `src/imports.rs`, `src/exports.rs` |
 | Storage, the article cache and the 50 MB app limit | `src/storage.rs`, [storage.md](storage.md) |
 

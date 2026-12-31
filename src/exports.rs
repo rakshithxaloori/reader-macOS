@@ -265,32 +265,14 @@ pub fn export(c: &Connection, path: &Path) -> Result<()> {
         for f in crate::library::feeds(&snapshot)? {
             feeds.push(json!({"key":f.id.0,"url":f.url,"title":f.title,"active":f.active,"last_polled_at":f.last_polled_at,"error":f.error}));
         }
-        // Available edition/provenance rows. Retired production originals and
-        // disposable reader cache are intentionally absent in the lean contract.
+        // Provenance rows. Disposable reader cache is intentionally absent in
+        // the lean contract.
         let mut table_manifest = serde_json::Map::new();
         for table in [
             "sources",
             "import_provenance",
-            "magazines",
-            "magazine_articles",
-            "magazine_artwork",
-            "magazine_covers",
-            "magazine_cover_requests",
-            "magazine_origins",
-            "magazine_pdfs",
-            "magazine_exclusions",
-            "magazine_publication_exclusions",
-            "magazine_policy_imports",
-            "native_magazine_source_repairs",
             "native_article_captures",
             "native_intake_attempts",
-            "native_magazine_media",
-            "native_magazine_acquisitions",
-            "native_magazine_jobs",
-            "native_magazine_proofs",
-            "native_viewer_editions",
-            "native_viewer_provenance",
-            "native_pdf_exports",
         ] {
             if lean && matches!(table, "native_article_captures") {
                 continue;
@@ -303,24 +285,7 @@ pub fn export(c: &Connection, path: &Path) -> Result<()> {
             if !exists {
                 continue;
             }
-            let edition_owned = matches!(
-                table,
-                "native_magazine_media"
-                    | "native_magazine_acquisitions"
-                    | "native_magazine_jobs"
-                    | "native_magazine_proofs"
-                    | "native_viewer_editions"
-                    | "native_viewer_provenance"
-                    | "native_pdf_exports"
-            );
-            let sql = if edition_owned {
-                format!(
-                    "SELECT * FROM {table} WHERE magazine_id IN (SELECT id FROM magazines WHERE user_id=?1) ORDER BY rowid"
-                )
-            } else if matches!(
-                table,
-                "native_magazine_source_repairs" | "native_intake_attempts"
-            ) {
+            let sql = if table == "native_intake_attempts" {
                 format!("SELECT * FROM {table} ORDER BY rowid")
             } else {
                 format!("SELECT * FROM {table} WHERE user_id=?1 ORDER BY rowid")
@@ -331,10 +296,7 @@ pub fn export(c: &Connection, path: &Path) -> Result<()> {
                 .into_iter()
                 .map(str::to_owned)
                 .collect();
-            let mut rows = if matches!(
-                table,
-                "native_magazine_source_repairs" | "native_intake_attempts"
-            ) {
+            let mut rows = if table == "native_intake_attempts" {
                 statement.query([])?
             } else {
                 statement.query([OWNER])?
@@ -360,10 +322,7 @@ pub fn export(c: &Connection, path: &Path) -> Result<()> {
             }
             zip.write_all(b"]")?;
             drop(rows);
-            let mut rows = if matches!(
-                table,
-                "native_magazine_source_repairs" | "native_intake_attempts"
-            ) {
+            let mut rows = if table == "native_intake_attempts" {
                 statement.query([])?
             } else {
                 statement.query([OWNER])?
@@ -379,7 +338,7 @@ pub fn export(c: &Connection, path: &Path) -> Result<()> {
             }
             table_manifest.insert(table.into(), json!({"path":path,"rows":index}));
         }
-        let manifest = json!({"format":"reading-list-v1","exported_at":chrono::Utc::now().to_rfc3339(),"articles":article_metadata,"feeds":feeds,"media":media_metadata,"nativeTables":table_manifest,"retention":if lean {json!({"policy":"metadata-and-viewer-pdfs-v1","articleBodies":"on-demand; temporary cache excluded","historicalEditions":"exact viewer PDF plus edition metadata","productionOriginals":"retired; no reconstruction promised"})} else {json!({"policy":"legacy-retained-copies"})}});
+        let manifest = json!({"format":"reading-list-v1","exported_at":chrono::Utc::now().to_rfc3339(),"articles":article_metadata,"feeds":feeds,"media":media_metadata,"nativeTables":table_manifest,"retention":if lean {json!({"policy":"metadata-v1","articleBodies":"on-demand; temporary cache excluded"})} else {json!({"policy":"legacy-retained-copies"})}});
         entry(
             &mut zip,
             "reading-list.json",

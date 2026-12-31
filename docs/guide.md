@@ -66,55 +66,23 @@ HTML, URL CSV, and portable JSON or ZIP. Durable 25-row batches survive restart.
 Retry failed rows from the run's progress card; successful rows remain intact.
 
 Choose **Export complete library** to save the retained library data in a ZIP.
-Converted libraries export article metadata, feeds, provenance, exact viewer PDFs,
-and any still-active draft production artifacts. Temporary article-cache contents
-and retired historical originals are excluded. The manifest records this retention
+Converted libraries export article metadata, feeds and provenance. Temporary
+article-cache contents are excluded. The manifest records this retention
 policy and each article's body availability. Exports exclude native credentials
 and session keys. Importing rich source files into a converted library retains
 their metadata, not permanent article bodies or media.
 
-## Produce an edition
-
-Choose **Magazines → Suggest magazines** for deterministic proposals, or select
-articles from Inbox in the desired order. Proposals acquire and measure eligible
-publisher content and show unavailable candidates explicitly. Open the draft to
-change its order, title, paper size, theme, typefaces, columns, and sourced
-presentation corrections.
-Refreshing copies explicitly replaces snapshots and invalidates the proof.
-
-For painted covers, export the versioned cover request. Use its Codex-assisted
-workflow to make text-free front and back originals. Import the originals into
-the matching draft. Drafts retain originals separately from print derivatives.
-It does not call an unattended paid image API. Drafts own their snapshots and
-images separately from the disposable article cache.
-
-Generate the PDF, open **Review exact stored PDF**, inspect it, and acknowledge
-that review before finalizing. In converted libraries, finalization retains the
-exact PDF and compact provenance, then retires snapshot text and production
-originals. Existing finalized editions become immutable PDF-only viewers. New
-production records its full working space as in-flight work; the library has
-no size limit. It preserves article read and
-archive state.
-For a future native finalized issue, **Export PDF and free local space** first
-asks you to confirm, then choose an external PDF location. The app verifies the
-export before removing its local PDF. Edition metadata, checksums, provenance,
-and printed-article references remain. Imported historical viewer PDFs
-are protected from this action. Keep your exported file; the local app no longer
-holds that PDF after removal.
-See [magazine behavior and limits](magazines.md).
-
 ## Preserve and recover your data
 
 The library directory contains `library.sqlite3`, private native credentials,
-intake ownership files, and temporary production work. Settings are written
+and intake ownership files. Settings are written
 atomically to `config/reader.json`. Keep the library's active WAL with
 its database, or use SQLite's online backup API for a consistent backup.
 
 The lean storage owner counts the installed bundle, SQLite and WAL, credentials,
-settings, PDFs, cache, receipts, and temporary production work. It reserves space
-before managed writes and evicts disposable cache first. Metadata and finalized
-PDFs are never automatically evicted. Future native issues offer the explicit
-verified export-and-remove action to free local space.
+settings, PDFs, cache, receipts, and temporary work. It reserves space before
+managed writes and evicts disposable cache first. Metadata is never
+automatically evicted.
 Developer toolchains and Cargo targets are not part of the app or library.
 
 Measure the installed product without changing it:
@@ -171,4 +139,4 @@ review are distinct evidence. See [native ownership](architecture.md),
 Use the moon/sun control at the bottom of the navigation rail to switch between
 Light and Dark. The choice persists across restarts; existing settings default
 to Light. Application colors live in `src/theme.rs` and also style the native
-article reader. Magazine themes and printed PDFs keep their own colors.
+article reader. Saved PDFs keep their own colors.

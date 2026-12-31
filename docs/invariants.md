@@ -28,4 +28,4 @@ Not an invariant: "archived implies read". An archived article may be marked
 unread, and Matter imports can arrive archived but unread.
 
 Not covered: macOS-only code (PDFKit, the AppKit reader, WKWebView embeds, the
-updater swap), the WhatsApp wire protocol and the magazine renderer.
+updater swap) and the WhatsApp wire protocol.

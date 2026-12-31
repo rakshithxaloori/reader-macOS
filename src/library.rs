@@ -73,9 +73,7 @@ macro_rules! route {
 const ROUTE: &str = route!();
 const COLUMNS: &str = concat!("a.id,a.url,a.title,a.author,a.site,a.excerpt,a.word_count,a.status,a.error,a.published_at,a.saved_at,a.read_at,a.archived_at,
 EXISTS(SELECT 1 FROM sources s WHERE s.user_id=a.user_id AND s.article_id=a.id AND s.kind<>'rss'),
-EXISTS(SELECT 1 FROM magazine_exclusions e WHERE e.user_id=a.user_id AND e.article_id=a.id),
-(SELECT count(*) FROM magazine_articles s JOIN magazines m ON m.id=s.magazine_id WHERE s.user_id=a.user_id AND s.article_id=a.id AND m.finalized_at IS NOT NULL),
-(SELECT count(*) FROM magazine_articles s JOIN magazines m ON m.id=s.magazine_id WHERE s.user_id=a.user_id AND s.article_id=a.id AND m.finalized_at IS NULL),a.logo_url,a.favorited_at,
+a.logo_url,a.favorited_at,
 CASE WHEN a.archived_at IS NULL THEN ", route!(), " END");
 /// Reserve write amplification before a durable mutation. In-memory synthetic
 /// databases have no managed disk files; file-backed lean databases share one owner.
@@ -125,13 +123,10 @@ fn article_row(r: &Row<'_>) -> rusqlite::Result<Article> {
         read_at: r.get(11)?,
         archived_at: r.get(12)?,
         deliberate: r.get(13)?,
-        excluded: r.get(14)?,
-        printed: r.get(15)?,
-        drafted: r.get(16)?,
-        logo_url: r.get(17)?,
-        favorited_at: r.get(18)?,
+        logo_url: r.get(14)?,
+        favorited_at: r.get(15)?,
         shelf: r
-            .get::<_, Option<String>>(19)?
+            .get::<_, Option<String>>(16)?
             .as_deref()
             .and_then(Shelf::parse),
     })
@@ -332,7 +327,10 @@ fn set_state(
                 "UPDATE articles SET html='',logo_url=NULL WHERE user_id=?1 AND id=?2",
                 params![OWNER, id.0],
             )?;
-            tx.execute("DELETE FROM article_media AS media WHERE user_id=?1 AND article_id=?2 AND NOT EXISTS(SELECT 1 FROM magazine_articles s WHERE s.user_id=?1 AND instr(s.html,media.id)>0)",params![OWNER,id.0])?;
+            tx.execute(
+                "DELETE FROM article_media WHERE user_id=?1 AND article_id=?2",
+                params![OWNER, id.0],
+            )?;
         }
     }
     tx.commit()?;
@@ -426,7 +424,10 @@ pub fn delete(c: &mut Connection, ids: &[ArticleId]) -> Result<usize> {
             "DELETE FROM jobs WHERE user_id=?1 AND kind='article' AND target_id=?2",
             params![OWNER, id.0],
         )?;
-        tx.execute("DELETE FROM article_media AS media WHERE user_id=?1 AND article_id=?2 AND NOT EXISTS(SELECT 1 FROM magazine_articles s WHERE s.user_id=?1 AND instr(s.html,media.id)>0)",params![OWNER,id.0])?;
+        tx.execute(
+            "DELETE FROM article_media WHERE user_id=?1 AND article_id=?2",
+            params![OWNER, id.0],
+        )?;
     }
     tx.commit()?;
     for id in ids {
@@ -477,7 +478,10 @@ pub fn delete_matching(c: &mut Connection, q: &Query, expected: u32) -> Result<u
             "DELETE FROM jobs WHERE user_id=?1 AND kind='article' AND target_id=?2",
             params![OWNER, id],
         )?;
-        tx.execute("DELETE FROM article_media AS media WHERE user_id=?1 AND article_id=?2 AND NOT EXISTS(SELECT 1 FROM magazine_articles s WHERE s.user_id=?1 AND instr(s.html,media.id)>0)",params![OWNER,id])?;
+        tx.execute(
+            "DELETE FROM article_media WHERE user_id=?1 AND article_id=?2",
+            params![OWNER, id],
+        )?;
     }
     tx.commit()?;
     for id in &ids {
@@ -551,49 +555,6 @@ pub fn update_feed(c: &mut Connection, id: &FeedId, action: FeedAction) -> Resul
     tx.commit()?;
     Ok(())
 }
-pub fn magazines(c: &Connection) -> Result<Vec<Magazine>> {
-    let viewer_receipts: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='native_viewer_editions')", [], |row| row.get(0))?;
-    let (pages, receipt_join) = if viewer_receipts {
-        (
-            "COALESCE(p.page_count,v.page_count)",
-            "LEFT JOIN native_viewer_editions v ON v.magazine_id=m.id",
-        )
-    } else {
-        ("p.page_count", "")
-    };
-    let sql = format!(
-        "SELECT m.id,m.title,m.subtitle,m.created_at,m.finalized_at,row_number() OVER(ORDER BY m.created_at,m.id),COALESCE(p.paper_size,m.paper_size),{pages} FROM magazines m LEFT JOIN magazine_pdfs p ON p.user_id=m.user_id AND p.magazine_id=m.id {receipt_join} WHERE m.user_id=?1 ORDER BY m.created_at DESC,m.id DESC"
-    );
-    Ok(c.prepare(&sql)?
-        .query_map([OWNER], |row| {
-            let paper: String = row.get(6)?;
-            let paper_size = crate::magazine::PaperSize::parse(&paper).map_err(|error| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    6,
-                    rusqlite::types::Type::Text,
-                    error.into(),
-                )
-            })?;
-            Ok(Magazine {
-                id: MagazineId(row.get(0)?),
-                title: row.get(1)?,
-                subtitle: row.get(2)?,
-                created_at: row.get(3)?,
-                finalized_at: row.get(4)?,
-                issue_number: row.get(5)?,
-                paper_size,
-                page_count: row.get(7)?,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?)
-}
-pub fn stored_pdf(c: &Connection, id: &MagazineId) -> Result<Vec<u8>> {
-    Ok(c.query_row(
-        "SELECT body FROM magazine_pdfs WHERE user_id=?1 AND magazine_id=?2",
-        params![OWNER, id.0],
-        |r| r.get(0),
-    )?)
-}
 /// Retained logos of a full-copy library. Lean libraries keep publication
 /// icons in the cache, which the backend reads once per window.
 pub fn logos(c: &Connection, articles: &[Article]) -> Result<Vec<(String, Vec<u8>)>> {
@@ -663,31 +624,6 @@ mod presentation_tests {
         );
     }
 
-    #[test]
-    fn magazine_summary_uses_actual_pdf_geometry_and_retained_page_receipts() {
-        let connection = connection();
-        connection.execute("INSERT INTO magazines(id,user_id,title,paper_size) VALUES('summary',?1,'Synthetic issue','A5')", [OWNER]).unwrap();
-        let draft = magazines(&connection).unwrap().remove(0);
-        assert_eq!(draft.paper_size, crate::magazine::PaperSize::A5);
-        assert_eq!(draft.page_count, None);
-        connection.execute("INSERT INTO magazine_pdfs(user_id,magazine_id,body,sha256,page_count,paper_size,renderer_version,verification) VALUES(?1,'summary',X'00',?2,12,'Letter','synthetic','{}')", params![OWNER,"a".repeat(64)]).unwrap();
-        let exact_pdf = magazines(&connection).unwrap().remove(0);
-        assert_eq!(exact_pdf.paper_size, crate::magazine::PaperSize::Letter);
-        assert_eq!(exact_pdf.page_count, Some(12));
-        connection.execute_batch("CREATE TABLE native_viewer_editions(magazine_id TEXT PRIMARY KEY,page_count INTEGER NOT NULL)").unwrap();
-        connection
-            .execute(
-                "INSERT INTO native_viewer_editions VALUES('summary',12)",
-                [],
-            )
-            .unwrap();
-        connection
-            .execute("DELETE FROM magazine_pdfs WHERE magazine_id='summary'", [])
-            .unwrap();
-        let removed_pdf = magazines(&connection).unwrap().remove(0);
-        assert_eq!(removed_pdf.paper_size, crate::magazine::PaperSize::A5);
-        assert_eq!(removed_pdf.page_count, Some(12));
-    }
     /// The filter as it was when every clause took a bound parameter; built
     /// filters must select exactly the same rows in the same order.
     const PARAMETER_FILTER: &str = "a.user_id=?1 AND a.deleted_at IS NULL

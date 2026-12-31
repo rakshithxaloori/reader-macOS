@@ -25,7 +25,7 @@ allocation, WAL, credentials, settings, receipts, and temporary work. The librar
 has no size limit; the only budget is the app bundle, which must stay below
 50,000,000 bytes and is checked when it is packaged. The 20 MB article cache
 uses atomic publication, seven-day expiry, least-recent-use eviction, and
-orphan/claim recovery. Durable metadata and finalized PDFs are never auto-evicted.
+orphan/claim recovery. Durable metadata is never auto-evicted.
 SQLite page limits, short WAL checkpoints, and incremental reclamation keep the
 database compact.
 
@@ -34,13 +34,6 @@ removes successfully processed captures, and keeps compact hash/HTTP validators.
 Manual/WhatsApp extraction updates metadata without retaining full copies.
 Network work uses Tokio outside transactions. Durable queues and token leases
 recover after crashes; stale tokens cannot publish results.
-
-Magazines acquire content independently of the reader cache. A draft transaction
-freezes ordered content and production-owned media. A leased worker reserves its
-complete temporary working set, then invokes the same Rust executable in a
-main-thread AppKit/PDFKit child without network fetching. Finalized lean editions
-retain exact viewer PDF bytes, immutable metadata, and compact provenance while
-retiring production payloads. PDFKit displays the exact stored bytes for review.
 
 WhatsApp has an independent encrypted native credential store and starts
 disconnected. Verified outgoing self-chat events become durable arrivals and

@@ -855,8 +855,7 @@ fn persist_article(
         }
     };
     record_pdf_pages(&tx, job, copy)?;
-    // Immutable edition image references survive refresh and deletion.
-    tx.execute("DELETE FROM article_media AS media WHERE user_id=?1 AND article_id=?2 AND NOT EXISTS(SELECT 1 FROM articles a WHERE a.user_id=?1 AND a.id=?2 AND (instr(a.html,media.id)>0 OR instr(COALESCE(a.logo_url,''),media.id)>0)) AND NOT EXISTS(SELECT 1 FROM magazine_articles s WHERE s.user_id=?1 AND instr(s.html,media.id)>0)",params![OWNER,job.target_id])?;
+    tx.execute("DELETE FROM article_media AS media WHERE user_id=?1 AND article_id=?2 AND NOT EXISTS(SELECT 1 FROM articles a WHERE a.user_id=?1 AND a.id=?2 AND (instr(a.html,media.id)>0 OR instr(COALESCE(a.logo_url,''),media.id)>0))",params![OWNER,job.target_id])?;
     tx.commit()?;
     Ok(diagnostic)
 }

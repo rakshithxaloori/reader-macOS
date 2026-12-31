@@ -364,7 +364,7 @@ pub fn preview(bytes: &[u8], filename: &str) -> Result<Preview> {
             })();
             accept(articles.len() + i + 1, result);
         }
-        warnings.push("Portable imports restore articles and feeds. Exported magazine files and cached images remain in the archive.".into());
+        warnings.push("Portable imports restore articles and feeds. Cached images and other exported files remain in the archive.".into());
     } else if text.to_ascii_lowercase().contains("<opml") {
         ensure!(
             !regex::Regex::new("(?i)<!DOCTYPE|<!ENTITY")?.is_match(&text),

@@ -24,19 +24,6 @@ fn main() -> anyhow::Result<()> {
     if args.get(1).is_some_and(|a| a == "storage-audit") {
         return macos_read_later::storage::audit_cli(&args[2..]);
     }
-    if args.get(1).is_some_and(|a| a == "render-magazine") {
-        let value = |flag: &str| {
-            args.windows(2)
-                .find(|p| p[0] == flag)
-                .map(|p| std::path::PathBuf::from(&p[1]))
-                .ok_or_else(|| anyhow::anyhow!("Missing {flag}"))
-        };
-        return macos_read_later::production_renderer::render_job(
-            &value("--input")?,
-            &value("--output")?,
-        )
-        .map_err(anyhow::Error::msg);
-    }
     let cli = Cli::parse();
     let bundled = std::env::current_exe()
         .ok()

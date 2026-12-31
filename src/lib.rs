@@ -23,8 +23,6 @@ pub mod whatsapp;
 
 pub mod instance;
 pub mod intake;
-pub mod magazine;
 pub mod native_menu;
-pub mod production_renderer;
 
 pub mod theme;

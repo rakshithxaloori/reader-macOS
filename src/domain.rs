@@ -20,7 +20,6 @@ macro_rules! id_type {
 }
 id_type!(ArticleId);
 id_type!(FeedId);
-id_type!(MagazineId);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Scope {
@@ -225,9 +224,6 @@ pub struct Article {
     #[serde(default)]
     pub shelf: Option<Shelf>,
     pub deliberate: bool,
-    pub excluded: bool,
-    pub printed: u32,
-    pub drafted: u32,
 }
 impl Article {
     pub fn minutes(&self) -> u32 {
@@ -272,17 +268,6 @@ pub enum FeedActivity {
     Idle,
     Queued,
     Running,
-}
-#[derive(Clone, Debug)]
-pub struct Magazine {
-    pub id: MagazineId,
-    pub title: String,
-    pub subtitle: String,
-    pub created_at: String,
-    pub finalized_at: Option<String>,
-    pub issue_number: u32,
-    pub paper_size: crate::magazine::PaperSize,
-    pub page_count: Option<u32>,
 }
 #[derive(Clone, Debug, Default)]
 pub struct Counts {

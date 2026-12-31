@@ -251,10 +251,7 @@ fn imports_keep_previews_and_state_but_no_staged_or_permanent_body() {
     assert!(archive.file_names().all(|n| !n.starts_with("articles/")));
     let manifest: serde_json::Value =
         serde_json::from_reader(archive.by_name("reading-list.json").unwrap()).unwrap();
-    assert_eq!(
-        manifest["retention"]["policy"],
-        "metadata-and-viewer-pdfs-v1"
-    );
+    assert_eq!(manifest["retention"]["policy"], "metadata-v1");
     assert_eq!(
         manifest["articles"][0]["bodyAvailability"],
         "temporary-cache-not-exported"
@@ -405,51 +402,18 @@ fn import_start_and_removal_serialize_with_intake_before_reading_quota() {
 }
 
 #[test]
-fn lean_exports_include_owned_draft_media_and_compact_viewer_provenance() {
-    use sha2::{Digest, Sha256};
+fn lean_exports_leave_out_magazine_tables_from_older_libraries() {
     let c = db();
-    macos_read_later::magazine::initialize(&c).unwrap();
     c.execute(
         "INSERT INTO magazines(id,user_id,title) VALUES('issue',?1,'Issue')",
         [OWNER],
     )
     .unwrap();
-    let bytes = b"exact owned production image bytes";
-    let digest = format!("{:x}", Sha256::digest(bytes));
-    c.execute("INSERT INTO native_magazine_media(magazine_id,source,body,sha256) VALUES('issue','https://example.org/image.png',?1,?2)", params![bytes.as_slice(),digest]).unwrap();
-    c.execute("INSERT INTO native_magazine_acquisitions(magazine_id,article_id,source_sha256,retrieved_at,html_sha256) VALUES('issue','article',?1,'2026-10-14T00:00:00Z',?1)", [&digest]).unwrap();
-    c.execute(
-        "INSERT INTO native_viewer_provenance(magazine_id,provenance) VALUES('issue',?1)",
-        [json!({"originalHash":"retained"}).to_string()],
-    )
-    .unwrap();
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("owned.zip");
+    let path = directory.path().join("export.zip");
     exports::export(&c, &path).unwrap();
-    let mut archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
-    let acquisitions: serde_json::Value = serde_json::from_reader(
-        archive
-            .by_name("tables/native_magazine_acquisitions.json")
-            .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(acquisitions[0]["source_sha256"], digest);
-    let provenance: serde_json::Value = serde_json::from_reader(
-        archive
-            .by_name("tables/native_viewer_provenance.json")
-            .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(provenance[0]["provenance"]["originalHash"], "retained");
-    let mut exported = Vec::new();
-    std::io::Read::read_to_end(
-        &mut archive
-            .by_name("binary/native_magazine_media/0-body")
-            .unwrap(),
-        &mut exported,
-    )
-    .unwrap();
-    assert_eq!(exported, bytes);
+    let archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+    assert!(archive.file_names().all(|name| !name.contains("magazine")));
 }
 
 struct MetadataFetcher {
