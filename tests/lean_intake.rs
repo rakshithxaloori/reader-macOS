@@ -402,18 +402,99 @@ fn import_start_and_removal_serialize_with_intake_before_reading_quota() {
 }
 
 #[test]
-fn lean_exports_leave_out_magazine_tables_from_older_libraries() {
-    let c = db();
+fn migration_drops_magazine_tables_from_older_libraries_once() {
+    let c = Connection::open_in_memory().unwrap();
+    db_compat::register(&c).unwrap();
+    c.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+    // A library from before the removal: baseline schema, a finalized issue
+    // with its stored PDF, the lean viewer receipt and its immutability triggers.
+    c.execute_batch(include_str!("../schema/web-001.sql"))
+        .unwrap();
+    c.execute_batch("INSERT INTO users(id,email) VALUES('00000000-0000-4000-8000-000000000001','local@reading-list.invalid'); CREATE TABLE native_schema_migrations(version INTEGER PRIMARY KEY CHECK(version>0), applied_at TEXT NOT NULL DEFAULT(now())); INSERT INTO native_schema_migrations(version) VALUES(1);
+CREATE TABLE native_viewer_editions(magazine_id TEXT PRIMARY KEY REFERENCES magazines(id) ON DELETE CASCADE, sha256 TEXT NOT NULL, page_count INTEGER NOT NULL, provenance_sha256 TEXT NOT NULL);
+CREATE TRIGGER immutable_native_viewer_delete BEFORE DELETE ON native_viewer_editions WHEN EXISTS(SELECT 1 FROM magazines WHERE id=OLD.magazine_id AND finalized_at IS NOT NULL) BEGIN SELECT RAISE(ABORT,'Finalized viewer provenance is immutable'); END;").unwrap();
     c.execute(
-        "INSERT INTO magazines(id,user_id,title) VALUES('issue',?1,'Issue')",
+        "INSERT INTO articles(id,user_id,url,title,site) VALUES('kept',?1,'https://example.com/kept','Kept','example.com')",
         [OWNER],
     )
     .unwrap();
+    c.execute(
+        "INSERT INTO magazines(id,user_id,title,paper_size) VALUES('issue',?1,'Issue','Letter')",
+        [OWNER],
+    )
+    .unwrap();
+    c.execute("INSERT INTO magazine_pdfs(user_id,magazine_id,body,sha256,page_count,paper_size,renderer_version,verification) VALUES(?1,'issue',X'00',?2,12,'Letter','synthetic','{}')", params![OWNER, "a".repeat(64)]).unwrap();
+    c.execute(
+        "INSERT INTO native_viewer_editions VALUES('issue',?1,12,?1)",
+        ["a".repeat(64)],
+    )
+    .unwrap();
+    c.execute(
+        "UPDATE magazines SET finalized_at=now() WHERE id='issue'",
+        [],
+    )
+    .unwrap();
+    db_compat::initialize(&c).unwrap();
+    db_compat::initialize(&c).unwrap();
+    for table in db_compat::MAGAZINE_TABLES {
+        let exists: bool = c
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name=?1)",
+                [table],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!exists, "{table} survived the migration");
+    }
+    let leftovers: i64 = c
+        .query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE sql LIKE '%magazine%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(leftovers, 0);
+    let applied: i64 = c
+        .query_row(
+            "SELECT count(*) FROM native_schema_migrations WHERE version=7",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(applied, 1);
+    let integrity: String = c
+        .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(integrity, "ok");
+    assert!(
+        c.prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .query([])
+            .unwrap()
+            .next()
+            .unwrap()
+            .is_none()
+    );
+    let kept = library::metadata(&c, &ArticleId("kept".into())).unwrap();
+    assert_eq!(kept.title, "Kept");
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("export.zip");
     exports::export(&c, &path).unwrap();
     let archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
     assert!(archive.file_names().all(|name| !name.contains("magazine")));
+}
+
+#[test]
+fn new_lean_libraries_have_no_magazine_tables() {
+    let c = db();
+    let leftovers: i64 = c
+        .query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE sql LIKE '%magazine%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(leftovers, 0);
 }
 
 struct MetadataFetcher {

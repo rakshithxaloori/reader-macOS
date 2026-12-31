@@ -5,6 +5,14 @@ All notable changes to Reader (formerly Read Later and Reading List) are recorde
 a library conversion, a minor version for features and redesigns, and a patch
 version for fixes. Each release is a `vX.Y.Z` tag on `main`.
 
+## [0.3.17] - 2026-12-31
+
+### Removed
+- Leftover magazine data. On first launch Reader drops the old magazine
+  tables from your library, including the stored magazine PDFs. Their space
+  is reused for new articles. Save any magazine PDFs you want to keep before
+  updating.
+
 ## [0.3.16] - 2026-12-31
 
 ### Removed

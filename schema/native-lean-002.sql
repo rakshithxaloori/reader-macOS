@@ -8,17 +8,6 @@ CREATE TABLE IF NOT EXISTS native_storage_policy (
 );
 INSERT OR IGNORE INTO native_storage_policy(id,version,limit_bytes,cache_bytes)
 VALUES(1,2,100000000,20000000);
-CREATE TABLE IF NOT EXISTS native_viewer_editions (
-  magazine_id TEXT PRIMARY KEY REFERENCES magazines(id) ON DELETE CASCADE,
-  sha256 TEXT NOT NULL CHECK(length(sha256)=64),
-  page_count INTEGER NOT NULL,
-  provenance_sha256 TEXT NOT NULL CHECK(length(provenance_sha256)=64)
-);
-CREATE TRIGGER IF NOT EXISTS immutable_native_viewer_update BEFORE UPDATE ON native_viewer_editions
-BEGIN SELECT RAISE(ABORT,'Finalized viewer provenance is immutable'); END;
-CREATE TRIGGER IF NOT EXISTS immutable_native_viewer_delete BEFORE DELETE ON native_viewer_editions
-WHEN EXISTS(SELECT 1 FROM magazines WHERE id=OLD.magazine_id AND finalized_at IS NOT NULL)
-BEGIN SELECT RAISE(ABORT,'Finalized viewer provenance is immutable'); END;
 -- Durable articles contain no full-copy payload. Cache availability is separate
 -- from the last extraction quality and never changes read/archive state.
 CREATE TRIGGER IF NOT EXISTS lean_article_insert BEFORE INSERT ON articles WHEN NEW.html<>''
