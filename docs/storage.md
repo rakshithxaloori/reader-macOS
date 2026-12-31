@@ -8,10 +8,10 @@ and fails above the limit, and `scripts/dmg.sh` reports the disk image's size.
 
 The library (SQLite and its WAL, settings, credentials, receipts, PDFs,
 publication icons, WhatsApp state and the article cache) has no size limit.
-Saves, imports, feed intake, magazine production and updates never fail because
+Saves, imports, feed intake and updates never fail because
 the library is large. Writers still record in-flight work as reservations, and
 each job is held to the size it declared, but nothing is refused for lack of
-budget. Article metadata and finalized magazine PDFs are never evicted.
+budget. Article metadata is never evicted.
 Updates download into the system temporary folder and only need free disk
 space.
 

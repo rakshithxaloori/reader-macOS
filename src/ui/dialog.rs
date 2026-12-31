@@ -93,12 +93,6 @@ pub fn draw(ctx: &Context, kind: Kind<'_>, input: &mut Input) -> Option<Decision
             }
             Kind::Delete { description } => {
                 ui.label(description);
-                ui.add_space(6.);
-                ui.label(
-                    RichText::new("Saved magazine PDFs remain available.")
-                        .size(12.)
-                        .color(colors.muted),
-                );
             }
             Kind::SwapUpNext { queue } => {
                 ui.label("Finish one first, or choose one to take off Up Next.");

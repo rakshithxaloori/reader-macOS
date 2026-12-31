@@ -22,7 +22,6 @@ pub enum View {
     QuickHits,
     DeepDives,
     Feeds,
-    Magazines,
     WhatsApp,
     ImportExport,
 }
@@ -49,7 +48,6 @@ impl View {
             Self::QuickHits => crate::domain::Shelf::QuickHits.label(),
             Self::DeepDives => crate::domain::Shelf::DeepDives.label(),
             Self::Feeds => "Your feeds",
-            Self::Magazines => "Magazines",
             Self::WhatsApp => "WhatsApp",
             Self::ImportExport => "Import / export",
         }
@@ -80,7 +78,6 @@ pub enum Action {
         id: String,
         title: String,
     },
-    SelectMagazine,
     SelectDelete,
     CancelSelection,
     ShowDetails {
@@ -94,7 +91,6 @@ pub enum Action {
         expected: u32,
     },
     Group(bool),
-    DraftDialog,
     FontSize(f32),
     SaveLocalCopy(ArticleId),
     RemoveLocalCopy(ArticleId),
@@ -106,7 +102,6 @@ pub enum Action {
 }
 
 pub mod icons;
-pub mod magazine;
 
 pub mod import_export;
 pub mod whatsapp;

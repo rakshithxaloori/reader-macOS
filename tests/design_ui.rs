@@ -158,9 +158,6 @@ fn article(id: &str, title: &str) -> Article {
         favorited_at: None,
         shelf: None,
         deliberate: true,
-        excluded: false,
-        printed: 0,
-        drafted: 0,
     }
 }
 
@@ -200,7 +197,6 @@ impl Library {
                     selected: None,
                     selection: &self.selection,
                     selecting: self.selecting,
-                    selecting_delete: false,
                     loading: false,
                     has_more: false,
                     scroll: 0.,
@@ -249,11 +245,10 @@ fn search_clear_and_read_switch_preserve_other_query_preferences() {
 }
 
 #[test]
-fn magazine_selection_keeps_click_order_and_has_a_safe_exit() {
+fn delete_selection_toggles_rows_and_has_a_safe_exit() {
     let context = context();
     let mut library = Library::new();
     library.selecting = true;
-    library.selection.push(library.rows[1].id.clone());
     library.frame(&context, Vec::new());
     let initial = library.frame(&context, Vec::new());
     let chosen = library.click(
@@ -265,26 +260,13 @@ fn magazine_selection_keeps_click_order_and_has_a_safe_exit() {
     );
     library.selection.push(library.rows[0].id.clone());
     let selected = library.frame(&context, Vec::new());
-    let labels = text_rects(&selected.output);
-    let first_number = labels
-        .iter()
-        .find(|(label, _)| label == "1")
-        .expect("first chosen order")
-        .1;
-    let second_number = labels
-        .iter()
-        .find(|(label, _)| label == "2")
-        .expect("second chosen order")
-        .1;
-    assert!(
-        first_number.top() > second_number.top(),
-        "reading order follows clicks, rather than list order"
-    );
-    let create = library.click(
+    let delete = library.click(
         &context,
-        node_rect(&selected.output, "Create draft").center(),
+        node_rect(&selected.output, "Delete selected").center(),
     );
-    assert!(matches!(create.actions.as_slice(), [Action::DraftDialog]));
+    assert!(
+        matches!(delete.actions.as_slice(), [Action::ConfirmDelete(ids)] if ids == &[library.rows[0].id.clone()])
+    );
     let cancelled = library.click(&context, node_rect(&selected.output, "Cancel").center());
     assert!(matches!(
         cancelled.actions.as_slice(),
@@ -292,10 +274,13 @@ fn magazine_selection_keeps_click_order_and_has_a_safe_exit() {
     ));
     library.selection.clear();
     let empty = library.frame(&context, Vec::new());
-    let disabled = library.click(&context, node_rect(&empty.output, "Create draft").center());
+    let disabled = library.click(
+        &context,
+        node_rect(&empty.output, "Delete selected").center(),
+    );
     assert!(
         disabled.actions.is_empty(),
-        "an empty selection cannot open a draft"
+        "an empty selection cannot delete"
     );
 }
 

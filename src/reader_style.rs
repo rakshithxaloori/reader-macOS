@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-/// Reading preferences are independent of magazine typography and saved content.
+/// Reading preferences are independent of saved content.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", from = "String")]
 pub enum ReaderFont {

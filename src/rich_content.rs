@@ -1315,7 +1315,7 @@ pub fn native_rtf(
                             .and_then(|id| images.get(id))
                     });
                     if let Some(bytes) = bytes {
-                        // Magazines verify every pixel; the reader needs a valid header.
+                        // Strict callers verify every pixel; the reader needs a valid header.
                         if strict {
                             decode_raster(bytes)
                                 .map_err(|e| format!("Saved raster could not decode: {e}"))?;
@@ -1444,8 +1444,8 @@ pub fn native_rtf(
     Ok(out.into_bytes())
 }
 
-/// Reading preferences affect only this generated font-table entry. Magazine
-/// rendering continues to use `native_rtf` and its independent typography.
+/// Reading preferences affect only this generated font-table entry; the base
+/// typography comes from `native_rtf`.
 pub fn reader_rtf(
     document: &RichDocument,
     images: &HashMap<String, Vec<u8>>,
@@ -2553,7 +2553,7 @@ pub mod native {
             document, images, body_size, font, appearance,
         )?)
         .map_err(|e| e.to_string())?
-        // 1.6 line height for screen reading; magazine RTF keeps its own spacing.
+        // 1.6 line height for screen reading.
         .replace("\\sl444\\slmult1", "\\sl384\\slmult1")
         .replace(
             &format!("\\sa{}", half_points * 5),
@@ -2654,8 +2654,7 @@ pub mod native {
     }
     /// Inserting an image attachment drops the paragraph style of its RTF
     /// paragraph, so its centering and spacing were lost. Restore the style
-    /// from the paragraph's own line break. Reader only; magazine bytes keep
-    /// their established layout.
+    /// from the paragraph's own line break.
     fn reader_image_paragraphs(output: &NSMutableAttributedString) {
         let text = output.string();
         let length = output.length();

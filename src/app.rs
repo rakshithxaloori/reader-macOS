@@ -91,7 +91,6 @@ pub struct App {
     publications: Vec<crate::domain::Publication>,
     counts: Counts,
     feeds: Vec<Feed>,
-    magazines: Vec<Magazine>,
     /// The Up Next queue, for swapping an article out when it is full.
     up_next: Vec<(ArticleId, String)>,
     selected: Option<ArticleBody>,
@@ -111,10 +110,7 @@ pub struct App {
     dialog: Option<Dialog>,
     dialog_input: ui::dialog::Input,
     selection: Vec<ArticleId>,
-    selection_metadata: std::collections::HashMap<ArticleId, Article>,
     selecting: bool,
-    selecting_delete: bool,
-    selection_return: Option<View>,
     transfer_generation: u64,
     transfer_activity: Option<(TransferId, TransferKind)>,
     error: String,
@@ -139,9 +135,6 @@ pub struct App {
     intake: Option<crate::intake::Handle>,
     intake_events: std::sync::mpsc::Receiver<crate::intake::Event>,
     intake_enabled: bool,
-    magazine_state: ui::magazine::State,
-    production: Option<crate::magazine::Worker>,
-    production_events: std::sync::mpsc::Receiver<()>,
     update: UpdateState,
     update_tx: crate::updater::Sender,
     update_events: std::sync::mpsc::Receiver<crate::updater::Event>,
@@ -194,16 +187,6 @@ impl App {
                 None
             }
         };
-        let (production_tx, production_events) = std::sync::mpsc::sync_channel(8);
-        let production_ctx = cc.egui_ctx.clone();
-        let production = Some(crate::magazine::spawn_worker(
-            dirs.database(),
-            dirs.data.join("production"),
-            std::sync::Arc::new(move || {
-                let _ = production_tx.try_send(());
-                production_ctx.request_repaint();
-            }),
-        ));
         let whatsapp = {
             let _guard = runtime.enter();
             Some(crate::whatsapp::spawn(
@@ -226,7 +209,6 @@ impl App {
             publications: vec![],
             counts: Counts::default(),
             feeds: vec![],
-            magazines: vec![],
             up_next: vec![],
             selected: None,
             reader: RichReader::default(),
@@ -246,10 +228,7 @@ impl App {
             dialog: None,
             dialog_input: ui::dialog::Input::default(),
             selection: vec![],
-            selection_metadata: std::collections::HashMap::new(),
             selecting: false,
-            selecting_delete: false,
-            selection_return: None,
             transfer_generation: 0,
             transfer_activity: None,
             error: startup_error,
@@ -273,9 +252,6 @@ impl App {
             intake,
             intake_events,
             intake_enabled: !offline,
-            magazine_state: Default::default(),
-            production,
-            production_events,
             update: UpdateState::Idle,
             update_tx,
             update_events,
@@ -390,7 +366,6 @@ impl App {
                 | Command::FetchedMetadata(_)
                 | Command::Summary
                 | Command::SweepInbox(_)
-                | Command::Pdf(_)
                 | Command::Imports
                 | Command::Export { .. }
         ) && let Some(intake) = &self.intake
@@ -586,21 +561,6 @@ impl App {
         });
     }
     fn events(&mut self, ctx: &egui::Context) {
-        let mut produced = false;
-        while self.production_events.try_recv().is_ok() {
-            produced = true;
-        }
-        if produced && self.magazine_state.editing.is_none() {
-            if let Some(id) = self
-                .magazine_state
-                .edition
-                .as_ref()
-                .map(|e| e.issue.id.clone())
-            {
-                self.send(Command::Magazine(crate::magazine::Command::Open(id)));
-            }
-            self.reload.summary = true;
-        }
         while let Ok(event) = self.intake_events.try_recv() {
             match event {
                 crate::intake::Event::LibraryChanged => self.reload.list = true,
@@ -766,7 +726,7 @@ impl App {
                     if generation == self.body_generation {
                         if let Some(article) = article {
                             if let Some(body) = self.selected.as_mut() {
-                                body.article = article;
+                                body.article = *article;
                                 self.native_dirty = true;
                             }
                         } else {
@@ -776,42 +736,16 @@ impl App {
                         }
                     }
                 }
-                Event::MagazineProgress(message) => {
-                    self.magazine_state.progress = Some(message);
-                }
                 Event::Summary {
                     counts,
                     feeds,
-                    magazines,
                     up_next,
                 } => {
                     self.counts = counts;
                     self.feeds = feeds;
-                    self.magazines = magazines;
                     self.up_next = up_next;
                 }
                 Event::Open(id) => self.open(id),
-                Event::Magazine(event) => {
-                    if matches!(&event,crate::magazine::Event::Edition(e)if e.production.as_ref().is_some_and(|p|p.state==crate::magazine::ProductionState::Queued))
-                        && let Some(worker) = &self.production
-                    {
-                        let _ = worker
-                            .commands
-                            .try_send(crate::magazine::WorkerCommand::Wake);
-                    }
-                    let reload = matches!(&event, crate::magazine::Event::Covers(_));
-                    self.magazine_state.receive(event);
-                    self.reload.summary = true;
-                    if reload
-                        && let Some(id) = self
-                            .magazine_state
-                            .edition
-                            .as_ref()
-                            .map(|e| e.issue.id.clone())
-                    {
-                        self.send(Command::Magazine(crate::magazine::Command::Open(id)));
-                    }
-                }
                 Event::Imports(progress) => self.imports = progress,
                 Event::TransferFinished { request_id, result } => {
                     if self
@@ -838,41 +772,11 @@ impl App {
                     self.reload.list = true;
                     self.reload.selected = true;
                 }
-                Event::Pdf { id, title, bytes } => {
-                    match PdfWindow::open(&bytes, &format!("{title} · Reader")) {
-                        Ok(p) => {
-                            p.set_appearance(self.settings.appearance);
-                            if self
-                                .magazine_state
-                                .edition
-                                .as_ref()
-                                .is_some_and(|edition| edition.issue.id == id)
-                            {
-                                self.magazine_state.opened_pdf_sha256 =
-                                    Some(p.original_sha256.clone());
-                            }
-                            self.pdfs.push(p);
-                        }
-                        Err(e) => {
-                            if self
-                                .magazine_state
-                                .edition
-                                .as_ref()
-                                .is_some_and(|edition| edition.issue.id == id)
-                            {
-                                self.magazine_state.opened_pdf_sha256 = None;
-                            }
-                            self.error = e;
-                        }
-                    }
-                }
                 Event::Notice(s) => self.notice = s,
                 Event::Error(s) => {
                     self.error = s;
                     self.loading = false;
                     self.body_loading = false;
-                    self.magazine_state.loading = false;
-                    self.magazine_state.progress = None;
                 }
             }
         }
@@ -902,7 +806,6 @@ impl App {
     }
     fn clear_selection(&mut self) {
         self.selection.clear();
-        self.selection_metadata.clear();
     }
     fn apply(&mut self, action: Action, ctx: &egui::Context) {
         match action {
@@ -914,7 +817,6 @@ impl App {
                 self.view = v;
                 self.clear_selection();
                 self.selecting = false;
-                self.selection_return = None;
                 self.selected = None;
                 self.body_generation += 1;
                 self.send(Command::CancelBody);
@@ -1028,11 +930,7 @@ impl App {
             }
             Action::CancelSelection => {
                 self.selecting = false;
-                self.selecting_delete = false;
                 self.clear_selection();
-                if let Some(view) = self.selection_return.take() {
-                    self.apply(Action::Navigate(view), ctx);
-                }
             }
             Action::Shelve { id, shelf } => {
                 let full = self.up_next.len() >= Shelf::UP_NEXT_LIMIT as usize
@@ -1059,32 +957,17 @@ impl App {
                 self.dialog = Some(Dialog::Details { title, message });
                 ctx.request_repaint();
             }
-            Action::SelectMagazine | Action::SelectDelete => {
-                let deleting = matches!(action, Action::SelectDelete);
-                self.selecting = !(self.selecting && self.selecting_delete == deleting);
-                self.selecting_delete = deleting;
+            Action::SelectDelete => {
+                self.selecting = !self.selecting;
                 self.clear_selection();
-                if self.selecting && !deleting {
-                    self.selection_return = (self.view != View::Inbox).then_some(self.view);
-                } else if !self.selecting || deleting {
-                    self.selection_return = None;
-                }
-                if !deleting && self.view != View::Inbox {
-                    self.view = View::Inbox;
-                    self.refresh();
-                }
             }
             Action::ToggleSelection(id) => {
                 if let Some(i) = self.selection.iter().position(|x| x == &id) {
                     self.selection.remove(i);
-                    self.selection_metadata.remove(&id);
+                } else if self.rows.iter().any(|article| article.id == id) {
+                    self.selection.push(id);
                 } else {
-                    if let Some(article) = self.rows.iter().find(|article| article.id == id) {
-                        self.selection_metadata.insert(id.clone(), article.clone());
-                        self.selection.push(id);
-                    } else {
-                        self.error = "The article list changed. Select the article again.".into();
-                    }
+                    self.error = "The article list changed. Select the article again.".into();
                 }
             }
             Action::Group(grouped) => {
@@ -1101,19 +984,6 @@ impl App {
                 if !ids.is_empty() {
                     self.dialog = Some(Dialog::Delete(ids));
                 }
-            }
-            Action::DraftDialog => {
-                let articles: Vec<_> = self
-                    .selection
-                    .iter()
-                    .filter_map(|id| self.selection_metadata.get(id).cloned())
-                    .collect();
-                self.magazine_state
-                    .start_manual(self.selection.clone(), &articles);
-                self.selection_return = None;
-                self.clear_selection();
-                self.selecting = false;
-                self.view = View::Magazines;
             }
             Action::SaveLocalCopy(id) => {
                 if self.selected.as_ref().is_some_and(|b| b.article.id == id) {
@@ -1332,7 +1202,6 @@ impl eframe::App for App {
                 M::QuickHits => Action::Navigate(View::QuickHits),
                 M::DeepDives => Action::Navigate(View::DeepDives),
                 M::Feeds => Action::Navigate(View::Feeds),
-                M::Magazines => Action::Navigate(View::Magazines),
                 M::WhatsApp => Action::Navigate(View::WhatsApp),
                 M::ImportExport => Action::Navigate(View::ImportExport),
                 M::Cut => {
@@ -1550,7 +1419,6 @@ impl eframe::App for App {
         let mut show_native = false;
         let mut font_picker_rect = None;
         let mut actions = vec![];
-        let mut magazine_actions = vec![];
         let update_version = match &self.update {
             UpdateState::Available(v) | UpdateState::Installing { version: v, .. } => {
                 Some(v.to_string())
@@ -1698,7 +1566,6 @@ impl eframe::App for App {
                             selected: self.selected.as_ref().map(|a| &a.article.id),
                             selection: &self.selection,
                             selecting: self.selecting,
-                            selecting_delete: self.selecting_delete,
                             loading: self.loading,
                             has_more: self.has_more,
                             scroll,
@@ -1762,12 +1629,6 @@ impl eframe::App for App {
                 }))
                 .show(ui, |ui| match self.view {
                     View::Feeds => ui::secondary::feeds(ui, &self.feeds, &mut actions),
-                    View::Magazines => ui::magazine::draw(
-                        ui,
-                        &self.magazines,
-                        &mut self.magazine_state,
-                        &mut magazine_actions,
-                    ),
                     View::WhatsApp => ui::whatsapp::draw(
                         ui,
                         &self.whatsapp_view,
@@ -1801,96 +1662,6 @@ impl eframe::App for App {
                 ctx.input(|i| i.content_rect().size()),
                 self.settings.reader_font,
             );
-        }
-        for action in magazine_actions {
-            use ui::magazine::Action as A;
-            match action {
-                A::Command(command) => {
-                    if matches!(&command, crate::magazine::Command::Open(_)) {
-                        self.magazine_state.open();
-                    } else if matches!(&command, crate::magazine::Command::Save(_)) {
-                        self.magazine_state.loading = true;
-                    }
-                    self.send(Command::Magazine(command));
-                }
-                A::NewManual => self.apply(Action::SelectMagazine, &ctx),
-                A::OpenPdf(id) => {
-                    self.magazine_state.opened_pdf_sha256 = None;
-                    self.send(Command::Pdf(id));
-                }
-                A::ExportRequest(request) => {
-                    if let Some(path) = rfd::FileDialog::new()
-                        .set_file_name("cover-request.json")
-                        .save_file()
-                    {
-                        self.send(Command::ExportCoverRequest { request, path });
-                    }
-                }
-                A::ChoosePdfRemoval { id, sha256, title } => {
-                    let filename: String = title
-                        .chars()
-                        .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
-                        .take(100)
-                        .collect();
-                    let filename = if filename.trim().is_empty() {
-                        "Reader edition"
-                    } else {
-                        filename.trim()
-                    };
-                    if let Some(path) = rfd::FileDialog::new()
-                        .set_title("Export verified PDF before removing its local copy")
-                        .set_file_name(format!("{filename}.pdf"))
-                        .add_filter("PDF", &["pdf"])
-                        .save_file()
-                    {
-                        self.send(Command::Magazine(
-                            crate::magazine::Command::ExportAndRemovePdf { id, sha256, path },
-                        ));
-                    }
-                }
-                A::PickCovers {
-                    magazine_id,
-                    request_id,
-                    input_sha256,
-                } => {
-                    if let Some(front) = rfd::FileDialog::new()
-                        .set_title("Choose original front painting")
-                        .add_filter("Raster painting", &["png", "jpg", "jpeg"])
-                        .pick_file()
-                        && let Some(back) = rfd::FileDialog::new()
-                            .set_title("Choose original back painting")
-                            .add_filter("Raster painting", &["png", "jpg", "jpeg"])
-                            .pick_file()
-                    {
-                        self.send(Command::CoverFiles {
-                            magazine_id,
-                            request_id,
-                            input_sha256,
-                            front,
-                            back,
-                        });
-                    }
-                }
-                A::PickRepair(input) => {
-                    if let Some(path) = rfd::FileDialog::new()
-                        .set_title("Choose sourced original image")
-                        .add_filter("Raster source", &["png", "jpg", "jpeg"])
-                        .pick_file()
-                    {
-                        let context = input.context.clone();
-                        match self.backend.send(Command::RepairFile { input, path }) {
-                            Ok(()) => {
-                                if let Some(context) = context {
-                                    self.magazine_state.repair_started(&context);
-                                    ctx.request_repaint();
-                                }
-                            }
-                            Err(message) => self.error = message,
-                        }
-                    }
-                }
-                A::Close => self.magazine_state = Default::default(),
-            }
         }
         if let Some(view) = &self.native_reader {
             if let Some(font) = view.take_font_choice() {
@@ -1935,9 +1706,6 @@ impl eframe::App for App {
     }
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         let _ = self.settings.save(&self.dirs.settings());
-        if let Some(production) = self.production.take() {
-            production.shutdown();
-        }
         if let Some(intake) = self.intake.take() {
             intake.shutdown();
         }

@@ -3,7 +3,7 @@
 set -eu
 umask 077
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
-TARGETS='target .local/targets/rendering .local/targets/migration .local/targets/whatsapp .local/targets/lean-storage .local/targets/lean-intake .local/targets/lean-magazines'
+TARGETS='target .local/targets/rendering .local/targets/migration .local/targets/whatsapp .local/targets/lean-storage .local/targets/lean-intake'
 fail() { printf 'Refusing cleanup: %s\n' "$*" >&2; exit 1; }
 case "${1:-}" in ''|--apply) ;; *) fail 'Usage: scripts/trash-builds.sh [--apply]' ;; esac
 [ "$#" -le 1 ] || fail 'Too many arguments'

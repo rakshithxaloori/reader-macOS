@@ -5,6 +5,15 @@ All notable changes to Reader (formerly Read Later and Reading List) are recorde
 a library conversion, a minor version for features and redesigns, and a patch
 version for fixes. Each release is a `vX.Y.Z` tag on `main`.
 
+## [0.3.16] - 2026-12-31
+
+### Removed
+- Magazines. The Magazines tab, its View menu item, "Choose articles for a
+  magazine" and magazine export are gone, along with the PDF renderer and
+  cover workflow behind them. Library exports no longer include magazine
+  tables. Magazines you already made stay in your library file untouched;
+  Reader just no longer shows them.
+
 ## [0.3.15] - 2026-12-25
 
 ### Added

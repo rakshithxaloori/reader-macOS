@@ -7,17 +7,16 @@ mod macos {
     };
     use objc2_app_kit::{
         NSAccessibility, NSAppearance, NSAppearanceCustomization, NSAutoresizingMaskOptions,
-        NSBackingStoreType, NSBezelStyle, NSBitmapImageFileType, NSBitmapImageRep, NSBox,
-        NSBoxType, NSButton, NSCellImagePosition, NSColorRenderingIntent, NSColorSpace, NSFont,
+        NSBackingStoreType, NSBezelStyle, NSBox, NSBoxType, NSButton, NSCellImagePosition, NSFont,
         NSImage, NSLineBreakMode, NSTextAlignment, NSTextField, NSView, NSWindow,
         NSWindowStyleMask,
     };
     use objc2_foundation::{
-        MainThreadMarker, NSData, NSDictionary, NSNotification, NSNotificationCenter, NSObject,
-        NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
+        MainThreadMarker, NSData, NSNotification, NSNotificationCenter, NSObject, NSObjectProtocol,
+        NSPoint, NSRect, NSSize, NSString,
     };
     use objc2_pdf_kit::{
-        PDFDisplayBox, PDFDocument, PDFThumbnailView, PDFView, PDFViewPageChangedNotification,
+        PDFDocument, PDFThumbnailView, PDFView, PDFViewPageChangedNotification,
         PDFViewScaleChangedNotification,
     };
     use sha2::{Digest, Sha256};
@@ -326,93 +325,6 @@ mod macos {
             }
         }
     }
-    /// Derive a transient card image from the exact viewer PDF on its background
-    /// owner. Neither the PDF nor the thumbnail is rewritten or stored.
-    pub fn cover_thumbnail(
-        bytes: &[u8],
-        expected_sha256: &str,
-        expected_pages: usize,
-    ) -> Result<image::RgbaImage, String> {
-        if bytes.is_empty() || bytes.len() >= 100_000_000 {
-            return Err("Stored cover PDF exceeds 100 MB".into());
-        }
-        if format!("{:x}", Sha256::digest(bytes)) != expected_sha256 {
-            return Err("Stored cover PDF hash mismatch".into());
-        }
-        objc2::rc::autoreleasepool(|_| {
-            let data = NSData::with_bytes(bytes);
-            let document = unsafe { PDFDocument::initWithData(PDFDocument::alloc(), &data) }
-                .ok_or("Stored cover PDF could not be decoded")?;
-            let pages = unsafe { document.pageCount() };
-            if pages == 0 || pages != expected_pages {
-                return Err("Stored cover PDF page count mismatch".into());
-            }
-            let page = unsafe { document.pageAtIndex(0) }.ok_or("Stored cover page missing")?;
-            let bounds = unsafe { page.boundsForBox(PDFDisplayBox::MediaBox) };
-            if !bounds.size.width.is_finite()
-                || !bounds.size.height.is_finite()
-                || bounds.size.width <= 0.0
-                || bounds.size.height <= 0.0
-                || bounds.size.width > 20_000.0
-                || bounds.size.height > 20_000.0
-            {
-                return Err("Stored cover PDF has invalid paper geometry".into());
-            }
-            let thumbnail = unsafe {
-                page.thumbnailOfSize_forBox(NSSize::new(680.0, 880.0), PDFDisplayBox::MediaBox)
-            };
-            // PDFKit owns rasterization. Encode its bounded bitmap as PNG so the
-            // existing Rust decoder handles channel order and alpha correctly.
-            let tiff = thumbnail
-                .TIFFRepresentation()
-                .ok_or("Native cover raster missing")?;
-            if tiff.length() > 40_000_000 {
-                return Err("Native cover raster exceeds memory limit".into());
-            }
-            let bitmap = NSBitmapImageRep::imageRepWithData(&tiff)
-                .ok_or("Native cover raster could not be decoded")?;
-            if bitmap.pixelsWide() <= 0
-                || bitmap.pixelsHigh() <= 0
-                || bitmap.pixelsWide() > 2720
-                || bitmap.pixelsHigh() > 3520
-            {
-                return Err("Native cover raster has invalid dimensions".into());
-            }
-            // Egui consumes sRGB bytes and the Rust PNG decoder does not apply
-            // embedded ICC profiles. Convert native device/P3 pixels explicitly
-            // before handing the raster to that boundary.
-            let bitmap = bitmap
-                .bitmapImageRepByConvertingToColorSpace_renderingIntent(
-                    &NSColorSpace::sRGBColorSpace(),
-                    NSColorRenderingIntent::Default,
-                )
-                .ok_or("Native cover sRGB conversion failed")?;
-            let png = unsafe {
-                bitmap.representationUsingType_properties(
-                    NSBitmapImageFileType::PNG,
-                    &NSDictionary::new(),
-                )
-            }
-            .ok_or("Native cover PNG conversion failed")?;
-            if png.length() > 40_000_000 {
-                return Err("Native cover PNG exceeds memory limit".into());
-            }
-            let png = png.to_vec();
-            let mut reader = image::ImageReader::with_format(
-                std::io::Cursor::new(&png),
-                image::ImageFormat::Png,
-            );
-            let mut limits = image::Limits::default();
-            limits.max_image_width = Some(2720);
-            limits.max_image_height = Some(3520);
-            limits.max_alloc = Some(40_000_000);
-            reader.limits(limits);
-            let image = reader
-                .decode()
-                .map_err(|error| format!("Native cover raster: {error}"))?;
-            Ok(image.thumbnail(680, 880).to_rgba8())
-        })
-    }
     /// Text and document metadata of a saved PDF link. Safe off the UI thread.
     pub fn article_text(bytes: &[u8]) -> Result<super::PdfText, String> {
         let data = NSData::with_bytes(bytes);
@@ -444,20 +356,9 @@ mod macos {
             pages,
         })
     }
-    pub fn inspect_pdf(bytes: &[u8]) -> Result<(usize, String), String> {
-        let data = NSData::with_bytes(bytes);
-        let document = unsafe { PDFDocument::initWithData(PDFDocument::alloc(), &data) }
-            .ok_or("Stored PDF could not be decoded")?;
-        Ok((
-            unsafe { document.pageCount() },
-            unsafe { document.string() }
-                .map(|s| s.to_string())
-                .unwrap_or_default(),
-        ))
-    }
 }
 #[cfg(target_os = "macos")]
-pub use macos::{PdfWindow, article_text, cover_thumbnail, inspect_pdf};
+pub use macos::{PdfWindow, article_text};
 
 /// Pages read from a saved PDF link; later pages stay viewable in the PDF window.
 pub const PDF_PAGE_LIMIT: usize = 400;
@@ -467,79 +368,4 @@ pub struct PdfText {
     pub title: Option<String>,
     pub author: Option<String>,
     pub pages: Vec<String>,
-}
-
-#[cfg(all(test, target_os = "macos"))]
-mod cover_tests {
-    use sha2::{Digest, Sha256};
-
-    fn colored_pdf() -> Vec<u8> {
-        // Two spatially distinct colors prove that real page content is drawn,
-        // while allowing ColorSync's legitimate device-to-sRGB conversion.
-        let stream = b"1 0 0 rg 0 0 50 100 re f 0 0 1 rg 50 0 50 100 re f";
-        let objects = [
-            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
-            b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec(),
-            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> /Contents 4 0 R >>".to_vec(),
-            format!("<< /Length {} >>\nstream\n{}\nendstream",stream.len(),String::from_utf8_lossy(stream)).into_bytes(),
-        ];
-        let mut pdf = b"%PDF-1.4\n".to_vec();
-        let mut offsets = vec![0];
-        for (index, object) in objects.iter().enumerate() {
-            offsets.push(pdf.len());
-            pdf.extend_from_slice(format!("{} 0 obj\n", index + 1).as_bytes());
-            pdf.extend_from_slice(object);
-            pdf.extend_from_slice(b"\nendobj\n");
-        }
-        let xref = pdf.len();
-        pdf.extend_from_slice(
-            format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len()).as_bytes(),
-        );
-        for offset in &offsets[1..] {
-            pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
-        }
-        pdf.extend_from_slice(
-            format!(
-                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
-                offsets.len()
-            )
-            .as_bytes(),
-        );
-        pdf
-    }
-
-    #[test]
-    fn exact_cover_raster_is_bounded_and_works_on_background_owner() {
-        std::thread::spawn(|| {
-            let bytes = colored_pdf();
-            let original = bytes.clone();
-            let sha = format!("{:x}", Sha256::digest(&bytes));
-            let raster = super::cover_thumbnail(&bytes, &sha, 1).unwrap();
-            assert!(raster.width() > 0 && raster.width() <= 680);
-            assert!(raster.height() > 0 && raster.height() <= 880);
-            let left = raster.get_pixel(raster.width() / 4, raster.height() / 2);
-            let right = raster.get_pixel(3 * raster.width() / 4, raster.height() / 2);
-            assert!(
-                left[0] > 200 && left[1] < 80 && left[2] < 80 && left[3] > 240,
-                "left red={left:?}"
-            );
-            assert!(
-                right[2] > 200 && right[0] < 80 && right[1] < 80 && right[3] > 240,
-                "right blue={right:?}"
-            );
-            assert_eq!(bytes, original);
-            assert!(
-                super::cover_thumbnail(&bytes, &"0".repeat(64), 1)
-                    .unwrap_err()
-                    .contains("hash mismatch")
-            );
-            assert!(
-                super::cover_thumbnail(&bytes, &sha, 2)
-                    .unwrap_err()
-                    .contains("page count mismatch")
-            );
-        })
-        .join()
-        .unwrap();
-    }
 }

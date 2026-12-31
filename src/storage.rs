@@ -656,7 +656,7 @@ impl Storage {
         let _guard = self.lock()?;
         Ok(self.read_index()?.generation(article_id))
     }
-    /// Reclaim disposable payloads before reserving complete magazine work.
+    /// Remove every disposable cache entry.
     pub fn clear_cache(&self) -> Result<()> {
         let _guard = self.lock()?;
         let mut index = self.read_index()?;

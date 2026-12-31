@@ -1,4 +1,4 @@
-//! Application appearance. Magazine typography, artwork and PDF bytes are independent.
+//! Application appearance. Saved PDF bytes are independent.
 use egui::Color32;
 use serde::{Deserialize, Serialize};
 

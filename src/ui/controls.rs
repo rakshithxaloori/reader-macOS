@@ -256,12 +256,8 @@ pub enum Status {
     Complete,
     Partial,
     Unavailable,
-    PreviewUnavailable,
     Failed,
     Completed,
-    Draft,
-    Finalized,
-    Verified,
     Waiting,
     Connecting,
     Connected,
@@ -277,12 +273,8 @@ impl Status {
             Self::Complete => "Complete copy",
             Self::Partial => "Partial copy",
             Self::Unavailable => "Copy unavailable",
-            Self::PreviewUnavailable => "Preview unavailable",
             Self::Failed => "Needs attention",
             Self::Completed => "Completed",
-            Self::Draft => "Draft",
-            Self::Finalized => "Finalized",
-            Self::Verified => "Verified",
             Self::Waiting => "Waiting",
             Self::Connecting => "Connecting",
             Self::Connected => "Connected",
@@ -294,41 +286,29 @@ impl Status {
     pub fn color(self, ctx: &egui::Context) -> Color32 {
         let colors = crate::theme::palette(ctx);
         match self {
-            Self::Failed | Self::Unavailable | Self::PreviewUnavailable => colors.danger,
+            Self::Failed | Self::Unavailable => colors.danger,
             Self::Partial => colors.warning,
             Self::Loading
             | Self::Queued
-            | Self::Draft
             | Self::Waiting
             | Self::Connecting
             | Self::Disconnected
             | Self::Pairing
             | Self::Disconnecting => colors.muted,
-            Self::Complete
-            | Self::Completed
-            | Self::Finalized
-            | Self::Verified
-            | Self::Connected => colors.green,
+            Self::Complete | Self::Completed | Self::Connected => colors.green,
         }
     }
     fn icon(self) -> icons::Icon {
         match self {
-            Self::Failed | Self::Unavailable | Self::PreviewUnavailable | Self::Partial => {
-                icons::Icon::Warning
-            }
+            Self::Failed | Self::Unavailable | Self::Partial => icons::Icon::Warning,
             Self::Loading
             | Self::Queued
             | Self::Waiting
             | Self::Connecting
             | Self::Disconnecting => icons::Icon::Refresh,
             Self::Pairing => icons::Icon::Message,
-            Self::Draft => icons::Icon::Newspaper,
             Self::Disconnected => icons::Icon::Square,
-            Self::Complete
-            | Self::Completed
-            | Self::Finalized
-            | Self::Verified
-            | Self::Connected => icons::Icon::Check,
+            Self::Complete | Self::Completed | Self::Connected => icons::Icon::Check,
         }
     }
 }

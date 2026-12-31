@@ -110,7 +110,6 @@ pub fn draw(ui: &mut Ui, current: View, actions: &mut Vec<Action>) {
                                     (View::Favorites, Icon::Star),
                                     (View::Archive, Icon::Archive),
                                     (View::Feeds, Icon::Rss),
-                                    (View::Magazines, Icon::Newspaper),
                                     (View::WhatsApp, Icon::Message),
                                     (View::ImportExport, Icon::Download),
                                 ] {

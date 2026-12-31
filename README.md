@@ -39,8 +39,6 @@ share sheet, no account.
   Georgia, Baskerville, Avenir Next, or Helvetica Neue; Light or Dark.
 - **Import and export.** Matter CSV or ZIP, OPML, browser bookmarks, a CSV of
   URLs, and the app's own portable JSON or ZIP.
-- **Magazines.** Turn a handful of saved articles into a printable PDF issue,
-  with themes, columns, and paper sizes.
 
 ## How it is different
 
